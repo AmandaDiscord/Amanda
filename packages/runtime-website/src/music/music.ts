@@ -60,7 +60,7 @@ commands.assign([
 
 			for (let index = 0; index < tracks.length; index++) {
 				tracks[index].queue = queue
-				queue.addTrack(tracks[index], position + index)
+				queue.addTrack(tracks[index], position + index).catch(console.error)
 			}
 
 			queue.interaction = cmd
@@ -121,7 +121,7 @@ commands.assign([
 					? trackTypes.RadioTrack.random(cmd.author, lang)!
 					: new trackTypes.RadioTrack("!", {}, "", cmd.author, lang, track),
 				position
-			)
+			).catch(console.error)
 
 			queue.interaction = cmd
 		}
@@ -162,7 +162,7 @@ commands.assign([
 					content: lang.GLOBAL.TOO_MANY_SKIPS
 				})
 			} else if (start === 1 && amount === queue.tracks.length) {
-				queue.destroy()
+				queue.destroy().catch(console.error)
 				return snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
 					content: lang.GLOBAL.SKIPPED_ALL
 				})
@@ -195,7 +195,7 @@ commands.assign([
 			const queue = common.queues.getQueueWithRequiredPresence(cmd, lang)
 			if (!queue) return
 
-			queue.destroy()
+			queue.destroy().catch(console.error)
 
 			return snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
 				content: langReplace(lang.GLOBAL.QUEUE_STOPPED, { "username": sharedUtils.userString(cmd.author) })
@@ -237,7 +237,7 @@ commands.assign([
 				required: false
 			}
 		],
-		process(cmd, lang) {
+		async process(cmd, lang) {
 			if (!common.queues.doChecks(cmd, lang, true)) return
 
 			const page = cmd.data.options.get("page")?.asNumber() ?? null
@@ -269,7 +269,7 @@ commands.assign([
 				const sliced = queue.tracks.slice(start, start + 10)
 				const strings = sliced.map((track, index) => `${index + 1}. ${track.queueLine}`)
 				const body = `${strings.join("\n")}${totalLength}\n${langReplace(lang.GLOBAL.PAGE_LENGTH, { "time": sharedUtils.prettySeconds(sliced.reduce((acc, cur) => (acc + cur.lengthSeconds), 0)) })}`
-				snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
+				await snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
 					flags: MessageFlags.IsComponentsV2,
 					components: [
 						{
@@ -298,7 +298,7 @@ commands.assign([
 
 			if (volume !== null && userIsListening) {
 				queue.volume = volume / 100
-				snow.interaction.createFollowupMessage(cmd.application_id, cmd.token, {
+				await snow.interaction.createFollowupMessage(cmd.application_id, cmd.token, {
 					content: langReplace(lang.GLOBAL.VOLUME_SET, { "volume": volume })
 				})
 			}
@@ -306,20 +306,20 @@ commands.assign([
 			if (loop !== null && userIsListening) {
 				queue.loop = loop
 				queue.sendToSubscribedSessions("onAttributesChange", queue)
-				snow.interaction.createFollowupMessage(cmd.application_id, cmd.token, {
+				await snow.interaction.createFollowupMessage(cmd.application_id, cmd.token, {
 					content: lang.GLOBAL[queue.loop ? "LOOP_ON" : "LOOP_OFF"]
 				})
 			}
 
 			if (pause !== null && userIsListening) {
 				queue.paused = pause
-				snow.interaction.createFollowupMessage(cmd.application_id, cmd.token, {
+				await snow.interaction.createFollowupMessage(cmd.application_id, cmd.token, {
 					content: lang.GLOBAL[queue.paused ? "QUEUE_PAUSED" : "QUEUE_UNPAUSED"]
 				})
 			}
 
 			if (!userIsListening && [volume, loop, pause].some(i => i !== null)) {
-				snow.interaction.createFollowupMessage(cmd.application_id, cmd.token, {
+				await snow.interaction.createFollowupMessage(cmd.application_id, cmd.token, {
 					content: langReplace(lang.GLOBAL.MUSIC_SEE_OTHER, { channel: `<#${queue.voiceChannelID}>` })
 				})
 			}
@@ -387,7 +387,7 @@ commands.assign([
 				})
 			}
 
-			const lyrics = await queue.tracks[0].getLyrics()
+			const lyrics = await queue.tracks[0]?.getLyrics()
 			if (!lyrics) {
 				return snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
 					content: lang.GLOBAL.NO_LYRICS
@@ -492,8 +492,8 @@ commands.assign([
 				name: English.filters.options.speed.name,
 				type: 10,
 				description: English.filters.options.speed.description,
-				min_value: 0.1,
-				max_value: 5,
+				min_value: 10,
+				max_value: 500,
 				required: false
 			}
 		],
@@ -508,7 +508,7 @@ commands.assign([
 
 			if (typeof pitchOption !== "number" && typeof speedOption !== "number") {
 				return snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
-					content: `${lang.filters.options.pitch.name}: ${Math.ceil(Math.log(queue.pitch) * 12 / Math.log(2))}\n${lang.filters.options.speed.name}: ${queue.speed * 100}%`
+					content: `${lang.filters.options.pitch.name}: ${Math.round(Math.log(queue.pitch) * 12 / Math.log(2))}\n${lang.filters.options.speed.name}: ${queue.speed * 100}%`
 				})
 			}
 
@@ -550,7 +550,7 @@ commands.assign([
 			const shuffled = sharedUtils.arrayShuffle(toShuffle)
 
 			for (const track of shuffled) {
-				queue.addTrack(track)
+				queue.addTrack(track).catch(console.error)
 			}
 
 			return snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
@@ -719,7 +719,7 @@ commands.assign([
 			}
 
 			await queue.removeTrack(fromOption - 1)
-			queue.addTrack(track, toOption - 1)
+			queue.addTrack(track, toOption - 1).catch(console.error)
 			return snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
 				content: langReplace(lang.GLOBAL.SONG_MOVED, { "title": track.title })
 			})
@@ -770,7 +770,7 @@ commands.assign([
 
 			if (!tracks.length) return // inputToTrack notifies the user already
 
-			snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
+			return snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
 				flags: MessageFlags.IsComponentsV2,
 				components: [
 					{
@@ -779,7 +779,7 @@ commands.assign([
 							{
 								type: ComponentType.TextDisplay,
 								content: tracks
-									.map(track => `[${track.author} - ${track.title}](${track.uri}) (${sharedUtils.prettySeconds(Math.round(Number(track.lengthSeconds) / 1000))})`)
+									.map(track => `[${track.author} - ${track.title}](${track.uri}) (${sharedUtils.prettySeconds(track.lengthSeconds)})`)
 									.join("\n").slice(0, 1998)
 							}
 						]

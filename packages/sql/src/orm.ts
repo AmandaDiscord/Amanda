@@ -285,7 +285,7 @@ export class Database<M extends Record<string, Model<any>>> {
 				const values = [] as Array<string>
 				const addedRows = [] as Array<Record<string, unknown>>
 				for (const entry of buffer) {
-					const existingEntry = addedRows.find(i => model.primaryKey.length && model.primaryKey.every(k => entry[k as string] === i[k as string]))
+					const existingEntry = addedRows.some(i => model.primaryKey.length && model.primaryKey.every(k => entry[k as string] === i[k as string]))
 					if (model.primaryKey.length && existingEntry) continue
 					addedRows.push(entry)
 					values.push(Object.keys(entry).map(key => {

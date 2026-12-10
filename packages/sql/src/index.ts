@@ -74,9 +74,9 @@ class SequentialCounter implements Counter {
  */
 class SQLProvider {
 	/** The backing pg pool */
-	public static pool: Pool | null = null
+	public static pool: Pool | null = null // NOSONAR
 	/** The backing pg ppol client */
-	public static poolClient: PoolClient | null = null
+	public static poolClient: PoolClient | null = null // NOSONAR
 	/** A custom Object Relational Mapper with types for our tables */
 	public static readonly orm = new Database(models, SQLProvider)
 
@@ -123,19 +123,19 @@ class SQLProvider {
 				return reject(new Error(`Prepared statement includes undefined\n	Query: ${statement}\n	Prepared: ${util.inspect(prepared)}`))
 			}
 
-			const fn = async () => {
+			const fn = async () => { // NOSONAR
 				const query: QueryConfig = { text: statement, values: prep }
 				SQLProvider.poolClient!.query(Array.isArray(prep) ? query : query.text).then(resolve).catch(err => {
 					console.error(err)
 					attempts--
 					console.warn(`${statement}\n${String(prepared)}`)
-					if (attempts) return SQLProvider.raw<T>(statement, prep, attempts, true).then(resolve).catch(reject)
+					if (attempts) return SQLProvider.raw<T>(statement, prep, attempts, true).then(resolve).catch(reject) // NOSONAR
 					else return reject(err as Error)
 				}).finally(() => this.bucket.counters[0].responseReceived())
 			}
 
-			if (bypassBucket) fn()
-			else this.bucket.enqueue(fn)
+			if (bypassBucket) fn().catch(console.error)
+			else this.bucket.enqueue(fn).catch(console.error)
 		})
 	}
 
@@ -143,8 +143,8 @@ class SQLProvider {
 	 * Internal method that gets called when the config file changes
 	 */
 	public static onConfigChange(): void {
-		if (confprovider.config.db_enabled && !SQLProvider.pool) SQLProvider.connect()
-		else if (!confprovider.config.db_enabled && SQLProvider.pool) SQLProvider.disconnect()
+		if (confprovider.config.db_enabled && !SQLProvider.pool) SQLProvider.connect().catch(console.error)
+		else if (!confprovider.config.db_enabled && SQLProvider.pool) SQLProvider.disconnect().catch(console.error)
 	}
 
 	/**
@@ -179,7 +179,9 @@ class SQLProvider {
 			return
 		}
 
-		pool.once("error", SQLProvider._onError)
+		pool.on("error", SQLProvider._onError)
+		// pg-pool removes its own error listener from checked out clients, so an unhandled client error would crash the process
+		db.on("error", SQLProvider._onError)
 
 		console.log("Connected to database")
 		SQLProvider.pool = pool
@@ -191,21 +193,39 @@ class SQLProvider {
 	 */
 	public static async disconnect(): Promise<void> {
 		if (!SQLProvider.pool) return
-		SQLProvider.pool.removeListener("error", SQLProvider._onError)
-		await SQLProvider.pool.end()
-			.then(() => console.warn("Database disabled"))
-			.catch(console.error)
+		const pool = SQLProvider.pool
+		const client = SQLProvider.poolClient
 		SQLProvider.pool = null
 		SQLProvider.poolClient = null
+		pool.removeListener("error", SQLProvider._onError)
+		if (client) {
+			client.removeListener("error", SQLProvider._onError)
+			// pool.end() waits forever for checked out clients
+			client.release(true)
+		}
+		await pool.end()
+			.then(() => console.warn("Database disabled"))
+			.catch(console.error)
 	}
+
+	private static _reconnecting = false
 
 	/**
 	 * Amanda handles query errors as best as she can. If an error occurs, we can mostly assume
 	 * that the error is related to the connection dropping
 	 */
-	private static _onError(): void {
+	private static _onError(e: Error): void {
+		console.error(e)
+		if (SQLProvider._reconnecting) return
+		SQLProvider._reconnecting = true
 		setTimeout(() => {
-			SQLProvider.disconnect().then(() => SQLProvider.connect())
+			SQLProvider.disconnect()
+				.then(() => SQLProvider.connect())
+				.catch(console.error)
+				.finally(() => {
+					SQLProvider._reconnecting = false
+					if (!SQLProvider.pool && confprovider.config.db_enabled) SQLProvider._onError(new Error("Database reconnect failed. Retrying"))
+				})
 		}, 5000)
 	}
 }

@@ -9,11 +9,11 @@ type LocaledObject = { [locale in Locale]?: string; }
 type NameAndDesc = { name: string; description: string; }
 
 const extraContext = {
-	underscoreToEndRegex: /_\w+$/,
+	underscoreToEndRegex: /_([a-z]+)$/,
 	nameRegex: /^[-_\p{L}\p{N}\p{sc=Deva}\p{sc=Thai}]{1,32}$/u,
 	buildCommandLanguageObject(command: { name: string }): { name_localizations: LocaledObject; description_localizations: LocaledObject } {
 		const localizations = Object.entries(Lang).map(([k, l]) => ({
-			lang: k.replace(extraContext.underscoreToEndRegex, sub => `-${sub.slice(1).toUpperCase()}`), cmd: l[command.name as keyof typeof l] ?? {}
+			lang: k.replace(extraContext.underscoreToEndRegex, (_, region: string) => `-${region.toUpperCase()}`), cmd: l[command.name as keyof typeof l] ?? {}
 		})) as Array<{ lang: string; cmd: NameAndDesc & { options?: Array<NameAndDesc & { options?: Array<NameAndDesc> }> } }>
 
 		return {
@@ -35,7 +35,7 @@ const extraContext = {
 	},
 	buildCommandLanguageOptions(command: { name: string, options?: Array<APIApplicationCommandOption> }): Array<APIApplicationCommandOption> | undefined {
 		if (!command.options) return
-		const localizations = Object.entries(Lang).map(([k, l]) => ({ lang: k.replace(extraContext.underscoreToEndRegex, sub => `-${sub.slice(1).toUpperCase()}`), cmd: l[command.name as keyof typeof l] ?? {} })) as Array<{ lang: string; cmd: NameAndDesc & { options?: Record<string, NameAndDesc & { options?: Record<string, NameAndDesc> }> } }>
+		const localizations = Object.entries(Lang).map(([k, l]) => ({ lang: k.replace(extraContext.underscoreToEndRegex, (_, region: string) => `-${region.toUpperCase()}`), cmd: l[command.name as keyof typeof l] ?? {} })) as Array<{ lang: string; cmd: NameAndDesc & { options?: Record<string, NameAndDesc & { options?: Record<string, NameAndDesc> }> } }>
 
 		return command.options.map(cur => ({
 			name_localizations: localizations.reduce((acc, desc) => {
@@ -108,7 +108,7 @@ const extraContext = {
 
 		const guildedCommands = payload.filter(c => c.guild_ids?.length)
 		if (guildedCommands.length) {
-			const uniqueGuildIds = guildedCommands.map(c => c.guild_ids!).flat().filter((id, ind, arr) => arr.indexOf(id) === ind)
+			const uniqueGuildIds = guildedCommands.flatMap(c => c.guild_ids!).filter((id, ind, arr) => arr.indexOf(id) === ind)
 			for (const guildID of uniqueGuildIds) {
 				const forGuild = guildedCommands.filter(c => c.guild_ids!.includes(guildID))
 				const response = await client.snow.interaction.editGuildApplicationCommands(confprovider.config.client_id, guildID, forGuild).catch(console.error)

@@ -80,4 +80,4 @@ passthrough.webconnector = new WebsiteConnector("/internal")
 	void new REPLProvider({ passthrough, replfunctions })
 
 	console.log("Command client ready")
-})()
+})().catch(console.error)

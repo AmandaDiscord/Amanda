@@ -126,7 +126,7 @@ class Package {
 	/** @returns {Promise<void>} */
 	async build() {
 		// Only build once even if multiple downstreams ask this to build
-		if (this.task) return this.task
+		if (this.task !== null) return this.task
 
 		// Mark this as currently building
 		const { promise, reject, resolve } = Promise.withResolvers()
@@ -230,5 +230,5 @@ if (mode === "clean") {
 		packagePool.add(json.name, json.dependencies)
 	}
 
-	packagePool.buildAll()
+	packagePool.buildAll().catch(console.error)
 }

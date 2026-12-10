@@ -33,7 +33,7 @@ handlers.set(English.playlists.name, async interaction => {
 	const topOption = interaction.data.options?.[0]
 	const action = topOption?.name === English.playlists.options.lists.name ? focused.name : topOption?.name
 
-	const escaped = focused.value.replace(likeEscapeRegex, "\\$&")
+	const escaped = focused.value.replace(likeEscapeRegex, String.raw`\$&`)
 
 	let matches: Array<{ name: string }>
 	if (ownerOnlyActions.has(action ?? "")) {

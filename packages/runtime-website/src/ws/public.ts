@@ -233,7 +233,7 @@ export class Session {
 		if (!allowed) return this.deny(data, "NOT_LISTENING")
 		const q = queues.get(this.guild!)
 		if (!q) return this.cleanClose()
-		q.destroy(true)
+		q.destroy(true).catch(console.error)
 	}
 
 	public requestAttributesChange(data: Packet<{ loop?: boolean }>): void {
@@ -249,7 +249,10 @@ export class Session {
 		if (!allowed) return this.deny(data, "NOT_LISTENING")
 		const q = queues.get(this.guild!)
 		if (!q) return this.cleanClose()
-		q.tracks.splice(1, q.tracks.length - 1)
+		const removed = q.tracks.splice(1, q.tracks.length - 1)
+		for (const track of removed) {
+			Promise.resolve().then(() => track.destroy()).catch(console.error)
+		}
 		this.onClearQueue()
 	}
 
@@ -258,7 +261,7 @@ export class Session {
 		if (!allowed) return this.deny(data, "NOT_LISTENING")
 		const q = queues.get(this.guild!)
 		if (!q) return this.cleanClose()
-		if (typeof data?.d?.index === "number") q.removeTrack(data.d.index)
+		if (typeof data?.d?.index === "number") q.removeTrack(data.d.index).catch(console.error)
 	}
 
 	public requestPlayNow(data: Packet<{ index: number }>): void {
@@ -281,7 +284,7 @@ export class Session {
 		if (!allowed) return this.deny(data, "NOT_LISTENING")
 		const q = queues.get(this.guild!)
 		if (!q) return this.cleanClose()
-		if (typeof data?.d?.time === "number") {
+		if (typeof data?.d?.time === "number" && data.d.time >= 0) {
 			const result = await q.seek(data.d.time)
 			if (result === 3) this.cleanClose()
 		}

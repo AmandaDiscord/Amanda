@@ -40,14 +40,20 @@ confprovider.addCallback(() => {
 	if (confprovider.config.total_shards !== _oldTotalShards) shardInfoChanged = true
 })
 
+/** Bots can be in one voice channel per guild, so Amanda's own states are keyed per guild */
+function voiceKey(userID: string, guildID: string): string {
+	return userID === clientID ? `${userID}.${guildID}` : userID
+}
+
 async function updateVoiceState(state: APIVoiceState, modifyIndex = true) {
 	if (!state.guild_id) return
+	const key = voiceKey(state.user_id, state.guild_id)
 	let promise: Promise<void>
 	if (state.channel_id === null) {
-		const old = await redis.GET<APIVoiceState>("voice", state.user_id)
-		promise = redis.DEL("voice", state.user_id, old?.channel_id && modifyIndex ? `vcs.${old.channel_id}` : void 0)
-	} else promise = redis.SET("voice", state.user_id, state, modifyIndex ? `vcs.${state.channel_id}` : void 0)
-	Promise.all([
+		const old = await redis.GET<APIVoiceState>("voice", key)
+		promise = redis.DEL("voice", key, old?.channel_id && modifyIndex ? `vcs.${old.channel_id}` : void 0)
+	} else promise = redis.SET("voice", key, state, modifyIndex ? `vcs.${state.channel_id}` : void 0)
+	await Promise.all([
 		promise,
 		state.channel_id ? redis.SADD(`${state.guild_id}.channels`, state.channel_id) : Promise.resolve(void 0)
 	])
@@ -58,14 +64,22 @@ let client: Client | undefined
 (async () => {
 	const [sessionStats, sessionData] = await Promise.all([fs.promises.stat(toSessionsJSON), fs.promises.readFile(toSessionsJSON, { encoding: "utf8" })]).catch(() => ([void 0, void 0]))
 
-	const willResume = sessionData && sessionStats && sessionStats.mtimeMs >= (Date.now() - (1000 * 60 * 1.5))
+	let resumeData: ReturnType<Client["getResumeData"]> | undefined
+	if (sessionData && sessionStats && sessionStats.mtimeMs >= (Date.now() - (1000 * 60 * 1.5))) {
+		try {
+			resumeData = JSON.parse(sessionData)
+		} catch (e) {
+			console.error("Session JSON was corrupt. Not resuming", e)
+		}
+	}
+	const willResume = !!resumeData
 
 	client = new Client(confprovider.config.current_token, {
 		shards: confprovider.config.shards,
 		totalShards: confprovider.config.total_shards,
 		intents: ["GUILD_VOICE_STATES", "GUILDS", "GUILD_MESSAGES", "DIRECT_MESSAGES"],
 		snowtransferInstance: snow,
-		resumeData: willResume ? JSON.parse(sessionData) : void 0,
+		resumeData,
 		ws: {
 			compress: false,
 			encoding: "json"
@@ -88,96 +102,103 @@ let client: Client | undefined
 	client.on("debug", d => console.log(d))
 	client.on("error", e => console.error(e))
 	client.on("event", async packet => {
+		try {
+			switch (packet.t) {
 
-		switch (packet.t) {
+			case "VOICE_STATE_UPDATE":
+				await updateVoiceState(packet.d).catch(console.error)
+				break
 
-		case "VOICE_STATE_UPDATE":
-			await updateVoiceState(packet.d)
-			break
+			case "GUILD_CREATE": {
+				const vcs = await redis.SMEMBERS(`${packet.d.id}.channels`)
+				await redis.SREM(`${packet.d.id}.channels`, vcs) // remove all old voice channels as new ones will be populated
+				// GUILD_CREATE voice states don't include the guild_id
+				const states = (packet.d.voice_states ?? []).map(state => ({ ...state, guild_id: packet.d.id }))
+				Promise.all([
+					redis.SADD("guilds", packet.d.id), // Our SADD removes dupes
+					redis.SADD(`${packet.d.id}.channels`, packet.d.channels.filter(c => c.type === 2).map(c => c.id)), // add voice channels to index
+					...states.map(state => updateVoiceState(state, false)) // add voice states but dont add to index sequentually. Add all from each vc in 1 command below
+				]).catch(console.error)
 
-		case "GUILD_CREATE": {
-			const vcs = await redis.SMEMBERS(`${packet.d.id}.channels`)
-			await redis.SREM(`${packet.d.id}.channels`, vcs) // remove all old voice channels as new ones will be populated
-			Promise.all([
-				redis.SADD("guilds", packet.d.id), // Our SADD removes dupes
-				redis.SADD(`${packet.d.id}.channels`, packet.d.channels.filter(c => c.type === 2).map(c => c.id)), // add voice channels to index
-				...(packet.d.voice_states ?? []).map(state => updateVoiceState(state, false)) // add voice states but dont add to index sequentually. Add all from each vc in 1 command below
-			]).catch(console.error)
-
-			const uniqueActiveVCs = new Map<string, Array<string>>()
-			for (const state of (packet.d.voice_states ?? [])) {
-				if (uniqueActiveVCs.has(state.channel_id!)) uniqueActiveVCs.get(state.channel_id!)!.push(state.user_id)
-				else uniqueActiveVCs.set(state.channel_id!, [state.user_id])
-			}
-			for (const [channel, users] of uniqueActiveVCs) redis.SADD(`vcs.${channel}`, users).catch(console.error)
-			return // do not send this
-		}
-
-		case "GUILD_DELETE": {
-			if (packet.d.unavailable) return // specifically do not send this event as it's not used by Amanda
-			const [vcs] = await Promise.all([
-				redis.SMEMBERS(`${packet.d.id}.channels`), // get all old vcs to delete states
-				redis.SREM("guilds", packet.d.id) // remove from guilds index
-			])
-			redis.SREM(`${packet.d.id}.channels`, vcs, true).catch(console.error) // we got all old vcs. Delete them from the index
-			const members = await Promise.all(vcs.map(vc => redis.SMEMBERS(`vcs.${vc}`))) // Get all voice states for each voice channel if any
-			for (let index = 0; index < members.length; index++) {
-				redis.SREM(`vcs.${vcs[index]}`, members[index], true).catch(console.error) // remove members from voice state index and drop it for channel
-				for (const member of members[index]) redis.DEL("voice", member).catch(console.error) // remove data
-			}
-			return // do not send this
-		}
-
-		case "CHANNEL_DELETE": {
-			if (packet.d.type !== 2) return // do not send this
-			if (!packet.d.guild_id) return // do not send this
-			redis.SREM(`${packet.d.guild_id}.channels`, packet.d.id).catch(console.error)
-			const members = await redis.SMEMBERS(`vcs.${packet.d.id}`)
-			Promise.all([
-				redis.SREM(`vcs.${packet.d.id}`, members, true),
-				...members.map(m => redis.DEL("voice", m))
-			]).catch(console.error)
-			return // do not send this
-		}
-
-		case "READY":
-		case "RESUMED": {
-			if (!alreadyStartedUpdates) {
-				alreadyStartedUpdates = true
-				await refresh()
-				update()
-
-				updateInterval = setInterval(() => update(), updateTime)
-				setInterval(() => refresh(), refreshTime)
+				const uniqueActiveVCs = new Map<string, Array<string>>()
+				for (const state of states) {
+					const key = voiceKey(state.user_id, state.guild_id)
+					if (uniqueActiveVCs.has(state.channel_id!)) uniqueActiveVCs.get(state.channel_id!)!.push(key)
+					else uniqueActiveVCs.set(state.channel_id!, [key])
+				}
+				for (const [channel, users] of uniqueActiveVCs) redis.SADD(`vcs.${channel}`, users).catch(console.error)
+				return // do not send this
 			}
 
-			break
-		}
-
-		case "MESSAGE_CREATE": {
-			if (packet.d.author.bot) return
-			if (packet.d.content.startsWith(`<@${clientID}>`)) {
-				await snow.channel.startChannelTyping(packet.d.channel_id)
-
-				const prompt = packet.d.content.slice(`<@${clientID}>`.length)
-				const content = await sharedUtils.sendMessageToAI(packet.d.author.username, packet.d.channel_id, prompt)
-
-				return snow.channel.createMessage(packet.d.channel_id, {
-					message_reference: {
-						message_id: packet.d.id,
-						channel_id: packet.d.channel_id,
-						guild_id: packet.d.guild_id
-					},
-					content: content.length > 2000 ? `${content.slice(0, 1990)}…` : content
-				}).catch(() => void 0)
+			case "GUILD_DELETE": {
+				if (packet.d.unavailable) return // specifically do not send this event as it's not used by Amanda
+				const [vcs] = await Promise.all([
+					redis.SMEMBERS(`${packet.d.id}.channels`), // get all old vcs to delete states
+					redis.SREM("guilds", packet.d.id) // remove from guilds index
+				])
+				redis.SREM(`${packet.d.id}.channels`, vcs, true).catch(console.error) // we got all old vcs. Delete them from the index
+				const members = await Promise.all(vcs.map(vc => redis.SMEMBERS(`vcs.${vc}`))) // Get all voice states for each voice channel if any
+				for (let index = 0; index < members.length; index++) {
+					redis.SREM(`vcs.${vcs[index]}`, members[index], true).catch(console.error) // remove members from voice state index and drop it for channel
+					for (const member of members[index]) redis.DEL("voice", member).catch(console.error) // remove data
+				}
+				return // do not send this
 			}
-			break
+
+			case "CHANNEL_DELETE": {
+				if (packet.d.type !== 2) return // do not send this
+				if (!packet.d.guild_id) return // do not send this
+				redis.SREM(`${packet.d.guild_id}.channels`, packet.d.id).catch(console.error)
+				const members = await redis.SMEMBERS(`vcs.${packet.d.id}`)
+				Promise.all([
+					redis.SREM(`vcs.${packet.d.id}`, members, true),
+					...members.map(m => redis.DEL("voice", m))
+				]).catch(console.error)
+				return // do not send this
+			}
+
+			case "READY":
+			case "RESUMED": {
+				if (!alreadyStartedUpdates) {
+					alreadyStartedUpdates = true
+					await refresh().catch(console.error)
+					update()
+
+					updateInterval = setInterval(() => update(), updateTime)
+					setInterval(() => refresh().catch(console.error), refreshTime)
+				}
+
+				break
+			}
+
+			case "MESSAGE_CREATE": {
+				if (packet.d.author.bot) return
+				if (packet.d.content.startsWith(`<@${clientID}>`)) {
+					await snow.channel.startChannelTyping(packet.d.channel_id).catch(() => void 0)
+
+					const prompt = packet.d.content.slice(`<@${clientID}>`.length)
+					const content = await sharedUtils.sendMessageToAI(packet.d.author.username, packet.d.channel_id, prompt)
+
+					return snow.channel.createMessage(packet.d.channel_id, {
+						message_reference: {
+							message_id: packet.d.id,
+							channel_id: packet.d.channel_id,
+							guild_id: packet.d.guild_id
+						},
+						content: content.length > 2000 ? `${content.slice(0, 1990)}…` : content
+					}).catch(() => void 0)
+				}
+				break
+			}
+
+			default: break
+			}
+		} catch (e) {
+			console.error(e)
+			return
 		}
 
-		default: break
-		}
-
-		webconnector.send(packet)
+		webconnector.send(packet).catch(() => void 0)
 	})
 
 	await client.connect()
@@ -190,10 +211,10 @@ let client: Client | undefined
 			if (!shard) return console.warn(`Shard ${parsed.d.shard_id} doesn't exist in this cluster`)
 			delete parsed.d.shard_id
 			delete parsed.t
-			shard.connector.sendMessage(parsed)
+			shard.connector.sendMessage(parsed).catch(console.error)
 		}
 	})
-})()
+})().catch(console.error)
 
 process.stdin.resume()
 
@@ -226,9 +247,9 @@ function exitHandler(...params: Array<unknown>) {
 const refreshTime = 15 * 60 * 1000
 const updateTime = 5 * 60 * 1000
 
-let messages: Array<import("@amanda/sql/src/orm").InferModelDef<SQL["orm"]["tables"]["status_messages"]>>,
-	ranges: Array<import("@amanda/sql/src/orm").InferModelDef<SQL["orm"]["tables"]["status_ranges"]>>,
-	users: Array<import("@amanda/sql/src/orm").InferModelDef<SQL["orm"]["tables"]["status_users"]>>,
+let messages: Array<import("@amanda/sql/src/orm").InferModelDef<SQL["orm"]["tables"]["status_messages"]>> = [],
+	ranges: Array<import("@amanda/sql/src/orm").InferModelDef<SQL["orm"]["tables"]["status_ranges"]>> = [],
+	users: Array<import("@amanda/sql/src/orm").InferModelDef<SQL["orm"]["tables"]["status_users"]>> = [],
 	updateInterval: globalThis.NodeJS.Timeout | undefined
 
 let enqueued: globalThis.NodeJS.Timeout | undefined
@@ -248,7 +269,7 @@ const activityPrefixes = {
 	2: "Listening to ",
 	3: "Watching ",
 	4: "",
-	5: "Competing in"
+	5: "Competing in "
 }
 
 function startAnnouncement(duration: number, message: string) {
@@ -266,7 +287,7 @@ function startAnnouncement(duration: number, message: string) {
 			type: 4,
 			url: "https://www.twitch.tv/papiophidian/"
 		}]
-	})
+	}).catch(console.error)
 
 	enqueued = setTimeout(() => {
 		update()
@@ -304,26 +325,23 @@ function getCurrentRanges() {
 		const dateSpecified = !(range.start_day === null || range.end_day === null)
 		if (monthSpecified && dateSpecified) {
 			// Case 1
-			const startDate = new Date()
-			startDate.setHours(0, 0, 0)
-			startDate.setMonth(range.start_month - 1, range.start_day)
-			const endDate = new Date()
-			endDate.setHours(0, 0, 0)
-			endDate.setMonth(range.end_month - 1, range.end_day)
-			if (endDate < startDate) endDate.setFullYear(startDate.getFullYear() + 1)
-			endDate.setTime(endDate.getTime() + 1000 * 60 * 60 * 24)
-			return startDate <= date && endDate > date
+			return inWrappingRange(currentMonth * 100 + currentDate, range.start_month * 100 + range.start_day, range.end_month * 100 + range.end_day)
 		} else if (monthSpecified) {
 			// Case 2
-			return range.start_month <= currentMonth && range.end_month >= currentMonth
+			return inWrappingRange(currentMonth, range.start_month, range.end_month)
 		} else if (dateSpecified) {
 			// Case 3
-			return range.start_day <= currentDate && range.end_day >= currentDate
+			return inWrappingRange(currentDate, range.start_day, range.end_day)
 		} else {
 			// Case 4
 			return true
 		}
 	}).map(range => range.label)
+}
+
+// a start after the end means the range wraps around the end of the year/month
+function inWrappingRange(value: number, start: number, end: number): boolean {
+	return start <= end ? start <= value && value <= end : value >= start || value <= end
 }
 
 function getMatchingMessages() {
@@ -360,7 +378,7 @@ function update() {
 				type: type,
 				url: "https://www.twitch.tv/papiophidian/"
 			}]
-		})
+		}).catch(console.error)
 	} else console.error("Warning: no status messages available!")
 }
 

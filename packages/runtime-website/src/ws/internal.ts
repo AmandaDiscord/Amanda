@@ -57,7 +57,7 @@ server.ws("/internal", {
 		const clusterID = req.getHeader("x-cluster-id")
 		if (auth !== confprovider.config.current_token || !clusterID) {
 			res.writeStatus("401 Unauthorized")
-			return void res.endWithoutBody()
+			return void res.endWithoutBody(0)
 		}
 
 		res.writeStatus("101 Switching Protocols")

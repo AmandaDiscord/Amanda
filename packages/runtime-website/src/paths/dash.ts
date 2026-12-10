@@ -25,7 +25,14 @@ function tokenCookie(value: string, expires: string): string {
 server.get("/login", async (res) => {
 	utils.attachResponseAbortListener(res)
 
-	let html = await fs.promises.readFile(path.join(rootFolder, confprovider.config.alternate_personality ? "templates/login-dark.html" : "templates/login.html"), { encoding: "utf8" })
+	let html: string
+	try {
+		html = await fs.promises.readFile(path.join(rootFolder, confprovider.config.alternate_personality ? "templates/login-dark.html" : "templates/login.html"), { encoding: "utf8" })
+	} catch (e) {
+		console.error(e)
+		if (res.continue) res.cork(() => res.writeStatus("500").endWithoutBody(0))
+		return
+	}
 
 	if (!res.continue) return
 
@@ -46,12 +53,12 @@ server.post("/logout", async (res, req) => {
 	const reqLength = req.getHeader("content-length")
 	const reqType = req.getHeader("content-type")
 	const reqOrigin = req.getHeader("origin")
-	const reqReferrer = req.getHeader("referrer")
+	const reqReferrer = req.getHeader("referer")
 	const reqHost = req.getHeader("host")
 
-	if (!reqLength || Number.isNaN(Number(reqLength))) return void res.writeStatus("411").endWithoutBody()
-	if (Number(reqLength) > 100) return void res.writeStatus("413").endWithoutBody()
-	if (reqType !== "application/x-www-form-urlencoded") return void res.writeStatus("415").endWithoutBody()
+	if (!reqLength || Number.isNaN(Number(reqLength))) return void res.writeStatus("411").endWithoutBody(0)
+	if (Number(reqLength) > 100) return void res.writeStatus("413").endWithoutBody(0)
+	if (reqType !== "application/x-www-form-urlencoded") return void res.writeStatus("415").endWithoutBody(0)
 
 	utils.attachResponseAbortListener(res)
 
@@ -64,7 +71,7 @@ server.post("/logout", async (res, req) => {
 		return void res.cork(() => {
 			if (written) return
 			written = true
-			res.writeStatus("408").endWithoutBody()
+			res.writeStatus("408").endWithoutBody(0)
 		})
 	}
 
@@ -77,14 +84,7 @@ server.post("/logout", async (res, req) => {
 		.go()
 		.then(() => {
 			if (!res.continue) return
-
-			let written = false
-			res.cork(() => {
-				if (written) return
-				written = true
-				res.writeHeader("Set-Cookie", tokenCookie("", new Date(0).toUTCString()))
-			})
-			utils.redirect(res, "/login")
+			utils.redirect(res, "/login", tokenCookie("", new Date(0).toUTCString()))
 		})
 		.catch(error => {
 			if (!res.continue) return
@@ -111,10 +111,17 @@ server.get("/dash", async (res, req) => {
 	if (!res.continue) return
 
 	if (session && confprovider.config.db_enabled) {
-		const [user, html] = await Promise.all([
-			redis.GET<APIVoiceState>("voice", session.user_id),
-			fs.promises.readFile(path.join(rootFolder, confprovider.config.alternate_personality ? "templates/dash-dark.html" : "templates/dash.html"), { encoding: "utf8" })
-		])
+		let user: APIVoiceState | null, html: string
+		try {
+			[user, html] = await Promise.all([
+				redis.GET<APIVoiceState>("voice", session.user_id),
+				fs.promises.readFile(path.join(rootFolder, confprovider.config.alternate_personality ? "templates/dash-dark.html" : "templates/dash.html"), { encoding: "utf8" })
+			])
+		} catch (e) {
+			console.error(e)
+			if (res.continue) res.cork(() => res.writeStatus("500").endWithoutBody(0))
+			return
+		}
 
 		if (!res.continue) return
 
@@ -143,7 +150,7 @@ server.post("/dash", async (res, req) => {
 	const reqLength = req.getHeader("content-length")
 	const reqType = req.getHeader("content-type")
 	const reqOrigin = req.getHeader("origin")
-	const reqReferrer = req.getHeader("referrer")
+	const reqReferrer = req.getHeader("referer")
 	const reqHost = req.getHeader("host")
 
 	if (!reqLength || Number.isNaN(Number(reqLength))) {
@@ -151,7 +158,7 @@ server.post("/dash", async (res, req) => {
 		return void res.cork(() => {
 			if (written) return
 			written = true
-			res.writeStatus("411").endWithoutBody()
+			res.writeStatus("411").endWithoutBody(0)
 		})
 	}
 	if (Number(reqLength) > 130) {
@@ -159,7 +166,7 @@ server.post("/dash", async (res, req) => {
 		return void res.cork(() => {
 			if (written) return
 			written = true
-			res.writeStatus("413").endWithoutBody()
+			res.writeStatus("413").endWithoutBody(0)
 		})
 	}
 	if (reqType !== "application/x-www-form-urlencoded") {
@@ -167,7 +174,7 @@ server.post("/dash", async (res, req) => {
 		return void res.cork(() => {
 			if (written) return
 			written = true
-			res.writeStatus("415").endWithoutBody()
+			res.writeStatus("415").endWithoutBody(0)
 		})
 	}
 
@@ -182,7 +189,7 @@ server.post("/dash", async (res, req) => {
 		return void res.cork(() => {
 			if (written) return
 			written = true
-			res.writeStatus("408").endWithoutBody()
+			res.writeStatus("408").endWithoutBody(0)
 		})
 	}
 
@@ -203,13 +210,7 @@ server.post("/dash", async (res, req) => {
 
 			const token = state.params.get("token")!
 			const expires = new Date(Date.now() + 1000 * 60 * 60 * 24 * 365).toUTCString()
-			let written = false
-			res.cork(() => {
-				if (written) return
-				written = true
-				res.writeHeader("Set-Cookie", tokenCookie(token, expires))
-			})
-			utils.redirect(res, "/dash")
+			utils.redirect(res, "/dash", tokenCookie(token, expires))
 		})
 		.catch(error => {
 			if (!res.continue) return

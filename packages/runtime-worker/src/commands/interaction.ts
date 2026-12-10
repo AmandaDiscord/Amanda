@@ -273,7 +273,7 @@ function doInteraction(
 				Authorization: `Wolke ${confprovider.config.weeb_token}`
 			}
 		}).then(d => d.json()
-			.then(j => j.url))
+			.then(j => j.url)) // NOSONAR
 			.catch(() => "https://b.catgirlsare.sexy/3ttIsFrtqsQP.png")
 	} else if (shortcut === "durl") fetched = url!()
 	else fetched = Promise.reject(new Error("Shortcut didn't match a function."))

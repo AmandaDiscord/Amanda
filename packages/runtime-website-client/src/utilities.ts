@@ -35,7 +35,7 @@ function* generator() {
 	}
 }
 
-export let generateNonce: () => number
+export let generateNonce: () => number // NOSONAR
 {
 	const genInstance = generator()
 	generateNonce = () => genInstance.next().value!

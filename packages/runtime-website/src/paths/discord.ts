@@ -17,19 +17,19 @@ server.post("/interaction", async (res, req) => {
 	const reqSig = req.getHeader("x-signature-ed25519")
 	const reqTimestamp = req.getHeader("x-signature-timestamp")
 
-	if (reqType !== "application/json") return void res.writeStatus("415").endWithoutBody()
-	if (!reqSig || !reqTimestamp) return void res.writeStatus("400").endWithoutBody()
-	if (!reqLength || Number.isNaN(Number(reqLength))) return void res.writeStatus("411").endWithoutBody()
-	if (Number(reqLength) > 65536) return void res.writeStatus("413").endWithoutBody()
+	if (reqType !== "application/json") return void res.writeStatus("415").endWithoutBody(0)
+	if (!reqSig || !reqTimestamp) return void res.writeStatus("400").endWithoutBody(0)
+	if (!reqLength || Number.isNaN(Number(reqLength))) return void res.writeStatus("411").endWithoutBody(0)
+	if (Number(reqLength) > 65536) return void res.writeStatus("413").endWithoutBody(0)
 
-	const body = await utils.requestBody(res, Number(reqLength))
+	const body = await utils.requestBody(res, Number(reqLength)).catch(() => void 0)
 	if (!body) {
 		if (!res.continue) return
 		let written = false
 		return void res.cork(() => {
 			if (written) return
 			written = true
-			res.writeStatus("400").endWithoutBody()
+			res.writeStatus("400").endWithoutBody(0)
 		})
 	}
 	if (!res.continue) return
@@ -42,12 +42,12 @@ server.post("/interaction", async (res, req) => {
 		return void res.cork(() => {
 			if (written) return
 			written = true
-			res.writeStatus("401").endWithoutBody()
+			res.writeStatus("401").endWithoutBody(0)
 		})
 	}
 
 	const payload: APIInteraction = JSON.parse(bodyString)
-	const fromHandler = await utils.handleInteraction(payload, true).catch(() => void 0)
+	const fromHandler = await utils.handleInteraction(payload, true).catch(e => void console.error(e))
 	if (!res.continue) return
 
 	if (!fromHandler) {
@@ -58,7 +58,7 @@ server.post("/interaction", async (res, req) => {
 			written = true
 			res
 				.writeStatus("503 Service Unavailable")
-				.endWithoutBody()
+				.endWithoutBody(0)
 		})
 	}
 

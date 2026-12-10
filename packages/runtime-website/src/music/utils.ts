@@ -27,13 +27,13 @@ const sharedUtils = sync.require("@amanda/shared-utils") as typeof import("@aman
 const selectTimeout = 1000 * 60
 const waitForClientVCJoinTimeout = 5000
 
-const trackNameRegex = /(?:\w+ ? \| ?)?([^|[\]]+?) ?([-–—|:]|\bby\b) ?([^()[\],|]+)?/ // (Toni Romiti) - (Switch Up )\(Ft. Big Rod\) | Non escaped () means cap group
-const knownGoodArtistRegex = /(.+?)(?:(?: - Topic)|(?:VEVO))/
-const hiddenEmbedRegex = /(^<|>$)/g
+const trackNameRegex = /(?<=^|[|[\]])(?:\w+ ? \| ?)?([^|[\]]+?) ?([-–—|:]|\bby\b) ?([^()[\],|]+)?/ // (Toni Romiti) - (Switch Up )\(Ft. Big Rod\) | Non escaped () means cap group
+const knownGoodArtistRegex = /^(.+?)(?: - Topic|VEVO)/
+const hiddenEmbedRegex = /^<|>$/g
 const searchShortRegex = /^\w+?search:/
 const startsWithHTTP = /^https?:\/\//
-const replaceExtraneousRegex = / ?\([^)]+\) ?/g
-const userTagRegex = /(.+?)#(\d+)$/
+const replaceExtraneousRegex = / ?\([^()]+\) ?/g
+const userTagRegex = /^(.+)#(\d+)$/
 
 type Key = Exclude<keyof typeof import("./tracktypes"), "FriskyTrack" | "ListenMoeTrack" | "RadioTrack" | "default">
 
@@ -72,8 +72,8 @@ const common = {
 					Authorization: confprovider.config.sra_token
 				}
 			})
-				.then(d => d.json())
-				.then(j => j.lyrics ?? j.error ?? null)
+				.then(d => d.ok ? d.json() : null)
+				.then(j => j?.lyrics ?? null)
 				.catch(() => null)
 		},
 
@@ -94,7 +94,8 @@ const common = {
 				const trackNameMatch = trackNameRegex.exec(track.title)
 
 				if (authorNameMatch) {
-					title = track.title?.replace(new RegExp(`${authorNameMatch[1]} ?- ?`), "")?.replace(replaceExtraneousRegex, "")?.trim()
+					const escapedArtist = authorNameMatch[1].replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)
+					title = track.title?.replace(new RegExp(`${escapedArtist} ?- ?`), "")?.replace(replaceExtraneousRegex, "")?.trim()
 					artist = authorNameMatch[1]?.trim()
 					confidence = 2
 				} else if (trackNameMatch) {
@@ -119,7 +120,6 @@ const common = {
 	},
 
 	handleTrackLoadError(cmd: ChatInputCommand, error: LoadTracksError, input: string) {
-		const reportTarget = confprovider.config.error_log_channel_id
 		const undef = "undefined"
 
 		const details = [
@@ -141,9 +141,9 @@ const common = {
 		snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
 			flags: MessageFlags.IsComponentsV2,
 			components: [{ type: ComponentType.TextDisplay, content: error.message ?? "A load tracks exception occured, but no error message was provided" }]
-		})
+		}).catch(() => void 0)
 
-		snow.channel.createMessage(reportTarget, {
+		sharedUtils.reportError(snow, {
 			flags: MessageFlags.IsComponentsV2,
 			components: [
 				{
@@ -205,7 +205,7 @@ const common = {
 					snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
 						flags: MessageFlags.IsComponentsV2,
 						components: [{ type: ComponentType.TextDisplay, content: lang.GLOBAL.NO_RESULTS }]
-					})
+					}).catch(() => void 0)
 
 					return null
 				}
@@ -225,7 +225,7 @@ const common = {
 				snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
 					flags: MessageFlags.IsComponentsV2,
 					components: [{ type: ComponentType.TextDisplay, content: lang.GLOBAL.NO_RESULTS }]
-				})
+				}).catch(() => void 0)
 
 				return null
 			}
@@ -239,7 +239,7 @@ const common = {
 					isStream: t.lengthSeconds === 0,
 					position: 0,
 					title: t.title,
-					artworkUrl: t.videoThumbnails.find(t2 => t2.quality === "maxresdefault")?.second__originalUrl ?? t.videoThumbnails[0].second__originalUrl,
+					artworkUrl: t.videoThumbnails.find(t2 => t2.quality === "maxresdefault")?.second__originalUrl ?? t.videoThumbnails[0]?.second__originalUrl,
 					uri: confprovider.config.second_id_to_uri(t.videoId),
 					sourceName: "http"
 				},
@@ -260,7 +260,7 @@ const common = {
 				snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
 					flags: MessageFlags.IsComponentsV2,
 					components: [{ type: ComponentType.TextDisplay, content: lang.GLOBAL.NO_RESULTS }]
-				})
+				}).catch(() => void 0)
 
 				return null
 			}
@@ -274,7 +274,7 @@ const common = {
 					isStream: chosen.lengthSeconds === 0,
 					position: 0,
 					title: chosen.title,
-					artworkUrl: chosen.videoThumbnails.find(t2 => t2.quality === "maxresdefault")?.second__originalUrl ?? chosen.videoThumbnails[0].second__originalUrl,
+					artworkUrl: chosen.videoThumbnails.find(t2 => t2.quality === "maxresdefault")?.second__originalUrl ?? chosen.videoThumbnails[0]?.second__originalUrl,
 					uri: confprovider.config.second_id_to_uri(chosen.videoId),
 					sourceName: "http"
 				},
@@ -298,7 +298,7 @@ const common = {
 				snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
 					flags: MessageFlags.IsComponentsV2,
 					components: [{ type: ComponentType.TextDisplay, content: lang.GLOBAL.NO_RESULTS }]
-				})
+				}).catch(() => void 0)
 
 				return null
 			}
@@ -324,7 +324,7 @@ const common = {
 				snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
 					flags: MessageFlags.IsComponentsV2,
 					components: [{ type: ComponentType.TextDisplay, content: lang.GLOBAL.NO_RESULTS }]
-				})
+				}).catch(() => void 0)
 
 				return null
 			}
@@ -375,7 +375,7 @@ const common = {
 				respond(cmd.application_id, cmd.token, {
 					flags: MessageFlags.IsComponentsV2,
 					components: [{ type: ComponentType.TextDisplay, content: lang.GLOBAL.VC_IN_OTHER_GUILD }]
-				})
+				}).catch(() => void 0)
 				return null
 			}
 
@@ -401,7 +401,7 @@ const common = {
 						]
 					}
 				]
-			})
+			}).catch(() => void 0)
 
 			try {
 				const player = await lavalink.join({ channel: state.channel_id!, guild: cmd.guild_id!, node })
@@ -410,7 +410,7 @@ const common = {
 				await new Promise<void>((res, rej) => {
 					const timer = setTimeout(() => {
 						queue.createResolveCallback = void 0
-						rej(lang.GLOBAL.TIMED_OUT)
+						rej(lang.GLOBAL.TIMED_OUT) // NOSONAR
 					}, waitForClientVCJoinTimeout)
 
 					queue.createResolveCallback = () => {
@@ -425,13 +425,13 @@ const common = {
 				return queue
 			} catch (e) {
 				if (e !== lang.GLOBAL.TIMED_OUT) console.error(e)
-				queue.destroy()
+				queue.destroy().catch(console.error)
 
 				respond(cmd.application_id, cmd.token, {
 					flags: MessageFlags.IsComponentsV2,
 					components: [{ type: ComponentType.TextDisplay, content: `${langReplace(lang.GLOBAL.VC_NOT_JOINABLE, { username: cmd.author.username })}\n${await sharedUtils.stringify(e)}` }]
-				})
-				snow.channel.createMessage(confprovider.config.error_log_channel_id, {
+				}).catch(() => void 0)
+				sharedUtils.reportError(snow, {
 					content: `Unable to join voice channel ${state.channel_id} in guild ${cmd.guild_id}\n\n${util.inspect(e, false, 3, false)}`
 				})
 				return null
@@ -468,7 +468,12 @@ const common = {
 
 			const trackTypes = sync.require("./tracktypes") as typeof import("./tracktypes")
 			for (const track of data.tracks) {
-				const ctrack = new (trackTypes[track.class as keyof typeof trackTypes] as typeof Track)(
+				const TrackClass = trackTypes[track.class as keyof typeof trackTypes] as typeof Track | undefined
+				if (typeof TrackClass !== "function") {
+					console.error(`Skipping restored track with unknown class ${track.class}`)
+					continue
+				}
+				const ctrack = new TrackClass(
 					track.track,
 					{
 						identifier: track.id,
@@ -512,14 +517,14 @@ const common = {
 			if (!userVoiceState) {
 				respond(cmd.application_id, cmd.token, {
 					content: langReplace(lang.GLOBAL.VC_REQUIRED, { username: cmd.author.username })
-				})
+				}).catch(() => void 0)
 				return { queue: null, existed: !!queue }
 			}
 
 			if (queue?.voiceChannelID && userVoiceState.channel_id !== queue.voiceChannelID) {
 				respond(cmd.application_id, cmd.token, {
 					content: langReplace(lang.GLOBAL.MUSIC_SEE_OTHER, { channel: `<#${queue.voiceChannelID}>` })
-				})
+				}).catch(() => void 0)
 				return { queue: null, existed: true }
 			}
 
@@ -534,17 +539,17 @@ const common = {
 
 		doChecks(cmd: ChatInputCommand, lang: Lang, isAddTrack = false): boolean {
 			if (!confprovider.config.redis_enabled) {
-				snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, { content: lang.GLOBAL.VOICE_STATUS_OFFLINE })
+				snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, { content: lang.GLOBAL.VOICE_STATUS_OFFLINE }).catch(() => void 0)
 				return false
 			}
 
 			if (!confprovider.config.music_enabled && isAddTrack) {
-				snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, { content: lang.GLOBAL.MUSIC_DISABLED })
+				snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, { content: lang.GLOBAL.MUSIC_DISABLED }).catch(() => void 0)
 				return false
 			}
 
 			if (!cmd.guild_id) {
-				snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, { content: lang.GLOBAL.GUILD_ONLY })
+				snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, { content: lang.GLOBAL.GUILD_ONLY }).catch(() => void 0)
 				return false
 			}
 
@@ -557,7 +562,7 @@ const common = {
 			if (!queue) {
 				snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
 					content: langReplace(lang.GLOBAL.NOTHING_PLAYING, { username: cmd.author.username })
-				})
+				}).catch(() => void 0)
 
 				return null
 			}
@@ -565,7 +570,7 @@ const common = {
 			if (!queue.listeners.has(cmd.author.id)) {
 				snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
 					content: langReplace(lang.GLOBAL.MUSIC_SEE_OTHER, { channel: `<#${queue.voiceChannelID}>` })
-				})
+				}).catch(() => void 0)
 
 				return null
 			}
@@ -602,7 +607,7 @@ function trackSelection<T>(cmd: ChatInputCommand, lang: import("@amanda/lang").L
 						]
 					}
 				]
-			})
+			}).catch(() => void 0)
 
 			return res(null)
 		}, selectTimeout).run()
@@ -627,7 +632,7 @@ function trackSelection<T>(cmd: ChatInputCommand, lang: import("@amanda/lang").L
 						}
 					]
 				}]
-			})
+			}).catch(() => void 0)
 			return res(selected)
 		})
 
@@ -655,7 +660,7 @@ function trackSelection<T>(cmd: ChatInputCommand, lang: import("@amanda/lang").L
 					]
 				}
 			]
-		})
+		}).catch(() => void 0)
 	})
 }
 

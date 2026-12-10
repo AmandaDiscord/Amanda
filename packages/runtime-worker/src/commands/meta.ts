@@ -25,7 +25,7 @@ import {
 import type { Lang } from "@amanda/lang"
 
 const imageCacheDirectory = path.join("../../image-cache")
-const numberVerifyRegex = /^[\d,]+$/g
+const numberVerifyRegex = /^[\d,]+$/
 
 commands.assign([
 	{
@@ -454,7 +454,7 @@ commands.assign([
 
 				case "string":
 					if (!modify.length) invalid = true
-					if (modify !== "null" && info.allowedValues && !info.allowedValues.includes(modify) && !isPremium?.state) invalid = true
+					if (modify !== "null" && info.allowedValues && !info.allowedValues.includes(modify) && !(info.allowDonorArbitrary && isPremium?.state)) invalid = true
 					break
 
 				default: break
@@ -484,12 +484,12 @@ commands.assign([
 					await sql.orm.delete("settings", { user_id: cmd.author.id, key: setting })
 					client.snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
 						content: lang.GLOBAL.SETTING_UPDATED
-					})
+					}).catch(() => void 0)
 				} else {
 					await sql.orm.upsert("settings", { user_id: cmd.author.id, key: setting, value: modify, type: info.type })
 					client.snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
 						content: lang.GLOBAL.SETTING_UPDATED
-					})
+					}).catch(() => void 0)
 				}
 
 				if (setting === "profilebackground") {
@@ -517,7 +517,7 @@ commands.assign([
 						cacheUpdateTimeoutFunction()
 					} else if (isPremium) {
 						await Promise.all([
-							fs.promises.unlink(path.join(imageCacheDirectory, cmd.author.id)).catch(() => void 0),
+							fs.promises.unlink(path.join(imageCacheDirectory, `${cmd.author.id}.png`)).catch(() => void 0),
 							sql.orm.delete("background_sync", { user_id: cmd.author.id })
 						])
 					}
@@ -594,10 +594,10 @@ async function updateCache() {
 }
 
 let cacheUpdateTimeout = sync.addTemporaryTimeout(cacheUpdateTimeoutFunction, 1000 * 60 * 60 * 24 - (Date.now() % (1000 * 60 * 60 * 24)))
-updateCache()
+updateCache().catch(console.error)
 
 function cacheUpdateTimeoutFunction() {
-	updateCache()
+	updateCache().catch(console.error)
 	clearTimeout(cacheUpdateTimeout)
 	cacheUpdateTimeout = sync.addTemporaryTimeout(cacheUpdateTimeoutFunction, 1000 * 60 * 60 * 24)
 }

@@ -9,16 +9,16 @@ let lastLover: Lover | undefined
 let loverMessageSendTimeout: globalThis.NodeJS.Timeout | undefined
 
 class Lover {
-	public readonly channelGetter = new sharedUtils.AsyncValueCache<APIDMChannel | null>(
-		() => snow.user.createDirectMessageChannel(this.id).catch(() => null) as Promise<APIDMChannel>
+	public readonly channelGetter = new sharedUtils.AsyncValueCache<APIDMChannel>(
+		() => snow.user.createDirectMessageChannel(this.id) as Promise<APIDMChannel>
 	)
 	public lastTimeoutDuration = confprovider.config.amandas_lover_send_timeout
 
 	public constructor(public id: string) {}
 
 	public async send(message: string): Promise<void> {
-		const channel = await this.channelGetter.get()
-		if (!channel) return void console.error("Lover's DM channel was null")
+		const channel = await this.channelGetter.get().catch(() => null)
+		if (!channel) return void console.error("Lover's DM channel couldn't be fetched")
 		try {
 			await snow.channel.createMessage(channel.id, { content: message })
 			console.log(`Sent a message to my lover <3\n${message}`)
@@ -37,7 +37,7 @@ if (confprovider.config.lover_messages_enabled_on_this_cluster && confprovider.c
 function loverMessageSendTimeoutFunction() {
 	if (!lastLover) return
 	const message = sharedUtils.arrayRandom(confprovider.config.lover_messages)
-	lastLover.send(message)
+	lastLover.send(message).catch(() => void 0)
 	loverMessageSendTimeout = setTimeout(loverMessageSendTimeoutFunction, confprovider.config.amandas_lover_send_timeout)
 }
 

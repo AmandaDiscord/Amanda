@@ -8,8 +8,8 @@ import type { Session } from "./player"
 // import type { Track as WebTrack } from "../../runtime-website/src/music/tracktypes.js"
 // import type { UnpackArray } from "../../shared-types/index"
 
-type WebQueue = any
-type WebTrack = any
+type WebQueue = any // NOSONAR
+type WebTrack = any // NOSONAR
 type UnpackArray<T extends Array<any>> = T extends Array<infer R> ? R : never;
 
 // From HTML
@@ -616,9 +616,14 @@ class ListenInBrowserControl extends SideControl {
 	public onClick(): void {
 		if (!this.sideControls.session.state) return
 		const track = this.sideControls.session.state.tracks[0]
-		this.sideControls.session.listenManager.boot(track, () => this.sideControls.session.player.parts.time.getTime()).catch(console.error)
 		this.started = true
 		this.render()
+		this.sideControls.session.listenManager.boot(track, () => this.sideControls.session.player.parts.time.getTime()).catch(e => {
+			console.error(e)
+			toast("Couldn't start listening in the browser")
+			this.started = false
+			this.render()
+		})
 	}
 
 	public render(): void {
@@ -678,7 +683,7 @@ export class VoiceInfo<E extends HTMLElement> extends ElemJS<E> {
 			if (!this.members.includes(id)) {
 				this.memberStore.get(id)!.leave().then(() => {
 					this.memberStore.delete(id)
-				})
+				}).catch(console.error)
 			}
 		})
 		this.render()
@@ -700,14 +705,14 @@ export class VoiceInfo<E extends HTMLElement> extends ElemJS<E> {
 					newAmanda = true
 					member.join(this).then(() => {
 						this.memberStore.forEach(member2 => {
-							member2.join(this)
+							member2.join(this).catch(console.error)
 						})
-					})
+					}).catch(console.error)
 				}
 			})
 			if (!newAmanda) {
 				this.memberStore.forEach(member => {
-					member.join(this)
+					member.join(this).catch(console.error)
 				})
 			}
 		} else {

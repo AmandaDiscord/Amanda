@@ -17,13 +17,13 @@
     "devDependencies": {
         "@eslint/js": "10.0.1",
         "@types/minimist": "^1.2.5",
-        "@types/node": "^26.6.6",
-        "@typescript-eslint/eslint-plugin": "^8.72.2",
-        "@typescript-eslint/parser": "^8.72.2",
+        "@types/node": "^26.6.12",
+        "@typescript-eslint/eslint-plugin": "^8.75.0",
+        "@typescript-eslint/parser": "^8.75.0",
         "chalk": "5.6.2",
-        "discord-api-types": "^0.38.58",
-        "eslint": "^10.14.0",
-        "globals": "17.14.0",
+        "discord-api-types": "^0.38.62",
+        "eslint": "^10.16.0",
+        "globals": "17.15.0",
         "minimist": "^1.2.8",
         "typescript": "^6.0.3"
     },
@@ -34,8 +34,8 @@
         "snowtransfer": "^0.20.0"
     },
     "resolutions": {
-        "discord-api-types": "0.38.58",
-        "canvas": "3.2.3",
+        "discord-api-types": "0.38.62",
+        "canvas": "3.2.5",
         "undici": "8.5.0",
         "snowtransfer": "^0.20.0"
     }

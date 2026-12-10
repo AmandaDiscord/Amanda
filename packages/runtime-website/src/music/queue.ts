@@ -56,9 +56,9 @@ export class Queue extends sync.reloadClassMethods(() => Queue) {
 		if (!this._interactionExpired && this.interaction) {
 			snow.interaction.createFollowupMessage(this.interaction.application_id, this.interaction.token, {
 				content: this.lang.GLOBAL.EVERYONE_LEFT
-			})
+			}).catch(() => void 0)
 		}
-		this.destroy()
+		this.destroy().catch(console.error)
 	}, queueDestroyAfter)
 
 	public createResolveCallback: (() => unknown) | undefined
@@ -112,7 +112,7 @@ export class Queue extends sync.reloadClassMethods(() => Queue) {
 			// instead of leaving the user with a reply that never arrives
 			snow.interaction.editOriginalInteractionResponse(value.application_id, value.token, {
 				content: langReplace(this.lang.GLOBAL.MUSIC_SEE_OTHER, { channel: `<#${this.textChannelID}>` })
-			})
+			}).catch(() => void 0)
 
 			return
 		}
@@ -126,7 +126,7 @@ export class Queue extends sync.reloadClassMethods(() => Queue) {
 						content: this.lang.GLOBAL.NEWER_NOW_PLAYING
 					}]
 				}]
-			})
+			}).catch(() => void 0)
 		}
 
 		this._interactionExpired = false
@@ -148,7 +148,7 @@ export class Queue extends sync.reloadClassMethods(() => Queue) {
 		}
 
 		this._interaction = value
-		if (this._interaction) this._updateMessage()
+		if (this._interaction) this._updateMessage().catch(console.error)
 	}
 
 	public get speed(): number {
@@ -173,7 +173,7 @@ export class Queue extends sync.reloadClassMethods(() => Queue) {
 		if (newState) this.pausedAt = Date.now()
 		else this.pausedAt = null
 
-		this.player?.pause(newState)
+		this.player?.pause(newState).catch(console.error)
 	}
 
 	public get volume(): number {
@@ -182,7 +182,7 @@ export class Queue extends sync.reloadClassMethods(() => Queue) {
 
 	public set volume(amount) {
 		this._volume = amount
-		this.player?.update({ volume: amount * 100 })
+		this.player?.update({ volume: amount * 100 }).catch(console.error)
 	}
 
 	public get pitch(): number {
@@ -229,8 +229,10 @@ export class Queue extends sync.reloadClassMethods(() => Queue) {
 
 		const track = this.tracks[0]
 
-		if (this.tracks[1]) this.tracks[1].prepare()
-		await track.prepare()
+		if (this.tracks[1]) this.tracks[1].prepare().catch(() => void 0)
+		await track.prepare().catch(e => {
+			if (!track.error) track.error = String(e)
+		})
 
 		if (!track.error) {
 			if (track.track === "!") track.error = this.lang.GLOBAL.SONG_ERROR_EXCLAIMATION
@@ -242,14 +244,22 @@ export class Queue extends sync.reloadClassMethods(() => Queue) {
 			this._reportError()
 			this._nextTrack()
 		} else {
-			await this.player!.play(track.track)
+			try {
+				await this.player!.play(track.track)
+			} catch (e) {
+				track.error = e instanceof Error ? e.message : String(e)
+				console.error(`Track error call E: { id: ${track.id}, error: ${track.error} }`)
+				this._reportError()
+				return this._nextTrack()
+			}
 			if (track.error) return // From Error call B. Already calls _nextTrack
+			this.errorChain = 0
 			this.trackStartTime = Date.now()
 			this.pausedAt = null
 			this._startNPUpdates()
 			const percent40 = Math.floor((track.lengthSeconds * 1000) * 0.4)
 			setTimeout(() => {
-				if (this.tracks[0] === track) this._lastFMSetTrack()
+				if (this.tracks[0] === track) this._lastFMSetTrack().catch(console.error)
 			}, Math.min(percent40, 10000))
 			if (this._canSetVCStatus) {
 				try {
@@ -301,7 +311,7 @@ export class Queue extends sync.reloadClassMethods(() => Queue) {
 
 				const orderedWithSecret = `${orderedParams}${confprovider.config.lastfm_sec}`
 
-				const signature = createHash("md5").update(orderedWithSecret).digest("hex")
+				const signature = createHash("md5").update(orderedWithSecret).digest("hex") // NOSONAR last.fm's api_sig is md5 by spec
 
 				await fetch("https://ws.audioscrobbler.com/2.0/", {
 					method: "POST",
@@ -344,7 +354,7 @@ export class Queue extends sync.reloadClassMethods(() => Queue) {
 						content: this.lang.GLOBAL.QUEUE_ENDED
 					}]
 				}]
-			})
+			}).catch(() => void 0)
 		}
 
 		if (this._canSetVCStatus) {
@@ -361,7 +371,7 @@ export class Queue extends sync.reloadClassMethods(() => Queue) {
 
 		// Special case for loop 1
 		if (this.tracks.length === 1 && this.loop && !this.tracks[0].error) {
-			this.play()
+			this.play().catch(console.error)
 			return
 		}
 
@@ -371,14 +381,14 @@ export class Queue extends sync.reloadClassMethods(() => Queue) {
 		// Out of tracks? (This should only pass if loop mode is also disabled.)
 		if (this.tracks.length <= 1) {
 			// this.audit.push({ action: "Queue Destroy", platform: "System", user: "Amanda" })
-			this.destroy()
+			this.destroy().catch(console.error)
 		} else { // We have more tracks. Move on.
 			this.sendToSubscribedSessions("onNext")
 
 			const removed = this.tracks.shift()
 			// In loop mode, add the just played track back to the end of the queue.
-			if (removed && this.loop && !removed.error) this.addTrack(removed)
-			this.play()
+			if (removed && this.loop && !removed.error) this.addTrack(removed).catch(console.error)
+			this.play().catch(console.error)
 		}
 	}
 
@@ -391,7 +401,7 @@ export class Queue extends sync.reloadClassMethods(() => Queue) {
 				const user = interaction.member?.user ?? interaction.user!
 				if (!this.listeners.get(user.id)) return
 
-				this.seek(0)
+				this.seek(0).catch(console.error)
 			}),
 			new BetterComponent( // play/pause
 				{ emoji: { name: "playpauseorang", id: "1385477006535163935" }, style: 2, type: 2 } as Omit<APIButtonComponentWithCustomId, "custom_id">,
@@ -418,7 +428,7 @@ export class Queue extends sync.reloadClassMethods(() => Queue) {
 				const user = interaction.member?.user ?? interaction.user!
 				if (!this.listeners.get(user.id)) return
 
-				this.destroy()
+				this.destroy().catch(console.error)
 			})
 		]
 
@@ -433,7 +443,7 @@ export class Queue extends sync.reloadClassMethods(() => Queue) {
 	}
 
 	public skip(): void {
-		this.player?.stop()
+		this.player?.stop().catch(console.error)
 	}
 
 	public async addTrack(track: Track, position = this.tracks.length): Promise<void> {
@@ -519,7 +529,7 @@ export class Queue extends sync.reloadClassMethods(() => Queue) {
 			console.error("Track error call B")
 			this._reportError()
 			this._nextTrack()
-		} else this.destroy()
+		} else this.destroy().catch(console.error)
 	}
 
 	private _startNPUpdates(): void {
@@ -577,7 +587,7 @@ export class Queue extends sync.reloadClassMethods(() => Queue) {
 		if (!this._interactionExpired && this.interaction) {
 			snow.interaction.createFollowupMessage(this.interaction.application_id, this.interaction.token, {
 				content: langReplace(this.lang.GLOBAL.NO_USERS_IN_VC, { time: sharedUtils.shortTime(queueDestroyAfter) })
-			}).then(msg => this.leavingSoonID = msg.id)
+			}).then(msg => this.leavingSoonID = msg.id).catch(() => void 0)
 		}
 	}
 
@@ -591,9 +601,8 @@ export class Queue extends sync.reloadClassMethods(() => Queue) {
 				{ type: ComponentType.TextDisplay, content: `[${this.lang.GLOBAL.TITLE_JOIN_SERVER}](${serverURL})` }
 			)
 			// Report to original channel
-			if (!this._interactionExpired && this.interaction) snow.interaction.createFollowupMessage(this.interaction.application_id, this.interaction.token, { flags: MessageFlags.IsComponentsV2, components: [contents] })
+			if (!this._interactionExpired && this.interaction) snow.interaction.createFollowupMessage(this.interaction.application_id, this.interaction.token, { flags: MessageFlags.IsComponentsV2, components: [contents] }).catch(() => void 0)
 			// Report to #amanda-error-log
-			const reportTarget = confprovider.config.error_log_channel_id
 			const undef = "undefined"
 			const details = [
 				["Tree", confprovider.config.cluster_id],
@@ -613,7 +622,7 @@ export class Queue extends sync.reloadClassMethods(() => Queue) {
 			const detailsString = details.map(row =>
 				`\`${row[0]}${" ​".repeat(maxLength - row?.[0].length)}\` ${row[1]}` // SC: space + zwsp, wide space
 			).join("\n")
-			snow.channel.createMessage(reportTarget, {
+			sharedUtils.reportError(snow, {
 				flags: MessageFlags.IsComponentsV2,
 				components: [
 					{
@@ -684,7 +693,7 @@ export class Queue extends sync.reloadClassMethods(() => Queue) {
 				})
 			}
 
-			if (this.errorChain === 3) {
+			if (this.errorChain === stopDisplayingErrorsAfter) {
 				if (!this._interactionExpired && this.interaction) {
 					snow.interaction.createFollowupMessage(this.interaction.application_id, this.interaction.token, {
 						flags: MessageFlags.IsComponentsV2,
@@ -711,7 +720,7 @@ export class Queue extends sync.reloadClassMethods(() => Queue) {
 								]
 							}
 						]
-					})
+					}).catch(() => void 0)
 				}
 			}
 		}
@@ -739,7 +748,10 @@ export class Queue extends sync.reloadClassMethods(() => Queue) {
 			const [clientUser, states] = await Promise.all([
 				sharedUtils.getUser(confprovider.config.client_id, snow),
 				redis.SMEMBERS(`vcs.${this.voiceChannelID}`).then(mems => Promise.all(mems.map(mem => redis.GET<APIVoiceState>("voice", mem))))
-			])
+			]).catch(e => {
+				console.error(e)
+				return [null, []] as const
+			})
 
 			if (clientUser) this.listeners.set(clientUser.id, clientUser)
 
@@ -750,7 +762,7 @@ export class Queue extends sync.reloadClassMethods(() => Queue) {
 				if (user && !user.bot) this.listeners.set(user.id, user)
 			}
 
-			this._lastFMSetTrack()
+			this._lastFMSetTrack().catch(console.error)
 
 			this.sendToSubscribedSessions("onListenersUpdate", this.toJSON().members)
 			return
@@ -768,7 +780,7 @@ export class Queue extends sync.reloadClassMethods(() => Queue) {
 			if (!packet.member?.user || packet.member.user.bot) return
 			this.leaveTimeout.clear()
 			if (this.leavingSoonID && this.interaction) {
-				snow.interaction.deleteFollowupMessage(this.interaction.application_id, this.interaction.token, this.leavingSoonID)
+				snow.interaction.deleteFollowupMessage(this.interaction.application_id, this.interaction.token, this.leavingSoonID).catch(() => void 0)
 			}
 			this.leavingSoonID = void 0
 			this.listeners.set(packet.member.user.id, packet.member.user)

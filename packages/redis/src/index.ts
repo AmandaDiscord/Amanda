@@ -115,7 +115,7 @@ class RedisProvider {
 	 * Internal method that gets called when the config file changes
 	 */
 	public static onConfigChange(): void {
-		if (confprovider.config.redis_enabled && !RedisProvider.client) RedisProvider.connect()
+		if (confprovider.config.redis_enabled && !RedisProvider.client) RedisProvider.connect().catch(console.error)
 		else if (!confprovider.config.redis_enabled && RedisProvider.client) RedisProvider.disconnect()
 	}
 
@@ -126,7 +126,7 @@ class RedisProvider {
 		if (!confprovider.config.redis_enabled) return
 
 		RedisProvider.client = createClient({
-			url: `redis://${confprovider.config.redis_user}:${confprovider.config.redis_password}@${confprovider.config.redis_domain}`,
+			url: `redis://${encodeURIComponent(confprovider.config.redis_user)}:${encodeURIComponent(confprovider.config.redis_password)}@${confprovider.config.redis_domain}`,
 			socket: {
 				reconnectStrategy: 10000
 			}

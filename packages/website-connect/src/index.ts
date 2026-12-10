@@ -70,14 +70,12 @@ class Connector extends EventEmitter {
 		})
 	}
 
-	private async onOpen(): Promise<void> {
+	private onOpen(): void {
 		this.emit("open")
-		let item = this.queue.shift()
-		while (item) {
-			if (this.ws.sm.currentStateName !== "connected") return
-			await this.send(item.data)
+		while (this.queue.length && this.ws.sm.currentStateName === "connected") {
+			const item = this.queue.shift()!
+			this.ws.sendMessage(item.data)
 			item.res()
-			item = this.queue.shift()
 		}
 	}
 }

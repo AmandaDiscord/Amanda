@@ -29,15 +29,17 @@ if (confprovider.config.donor_payments_enabled_on_this_cluster) sync.addTemporar
 
 
 export async function autoPayTimeoutFunction() {
-	const donors = await sql.orm.select("premium").then(rows => rows.map(r => r.user_id))
+	try {
+		const donors = await sql.orm.select("premium").then(rows => rows.map(r => r.user_id))
 
-	for (const ID of donors) {
-		await awardAmount(ID, BigInt(10000), "Beneficiary deposit")
+		for (const ID of donors) {
+			await awardAmount(ID, BigInt(10000), "Beneficiary deposit").catch(e => console.error(`Donor payment to ${ID} failed`, e))
+		}
+	} finally {
+		const time = getTimeoutDuration()
+		console.log(`Donor payments completed. Set a timeout for ${sharedUtils.shortTime(time)}`)
+		sync.addTemporaryTimeout(autoPayTimeoutFunction, time)
 	}
-
-	const time = getTimeoutDuration()
-	console.log(`Donor payments completed. Set a timeout for ${sharedUtils.shortTime(time)}`)
-	sync.addTemporaryTimeout(autoPayTimeoutFunction, time)
 }
 
 export async function getPersonalRow(userID: string) {
@@ -85,7 +87,7 @@ export async function getCoupleRow(userID: string) {
 /** Thrown when a debit would take a bank account's balance below 0 */
 export class InsufficientFundsError extends Error {}
 
-async function applyDelta(bankAccountID: string, delta: bigint): Promise<void> {
+export async function applyDelta(bankAccountID: string, delta: bigint): Promise<void> {
 	const result = await sql.raw<{ amount: string }>(
 		"UPDATE bank_accounts SET amount = amount + $1 WHERE id = $2 AND amount + $1 >= 0 RETURNING amount",
 		[delta.toString(), bankAccountID]
@@ -164,14 +166,14 @@ export async function updateCooldown(userID: string, command: string, info: Cool
 		sql.orm.update("money_cooldown", {
 			date: Date.now(),
 			value: newValue
-		}, uidcmdpl)
+		}, uidcmdpl).catch(console.error)
 	} else {
 		sql.orm.insert("money_cooldown", {
 			user_id: userID,
 			command: command,
 			date: Date.now(),
 			value: info.max - info.step
-		})
+		}).catch(console.error)
 	}
 
 	return winChance

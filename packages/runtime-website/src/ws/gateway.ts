@@ -35,7 +35,8 @@ export class GatewayWorker {
 	}
 
 	public onClose(): void {
-		gatewayWorkers.delete(this.clusterID)
+		// a reconnect can replace this entry before the old socket's close fires
+		if (gatewayWorkers.get(this.clusterID) === this) gatewayWorkers.delete(this.clusterID)
 		console.log(`${this.clusterID} gateway cluster disconnected. ${gatewayWorkers.size} total clusters`)
 	}
 }
@@ -52,7 +53,7 @@ server.ws("/gateway", {
 		const clusterID = req.getHeader("x-cluster-id")
 		if (auth !== confprovider.config.current_token || !clusterID) {
 			res.writeStatus("401 Unauthorized")
-			return void res.endWithoutBody()
+			return void res.endWithoutBody(0)
 		}
 
 		res.writeStatus("101 Switching Protocols")

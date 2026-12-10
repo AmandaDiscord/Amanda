@@ -14,6 +14,7 @@ import {
 	type APIInteractionDataResolvedGuildMember,
 	type APIInteractionGuildMember,
 	type APIChatInputApplicationCommandInteraction,
+	type RESTPostAPIChannelMessageJSONBody,
 
 	ComponentType,
 	MessageFlags,
@@ -68,9 +69,13 @@ export class AsyncValueCache<T> {
 
 	private async _getNew(): Promise<T> {
 		this.promise = this.getter()
-		const result = await this.promise
+		let result: T
+		try {
+			result = await this.promise
+		} finally {
+			this.promise = null
+		}
 		this.cache = result
-		this.promise = null
 		if (this.lifetimeTimeout) clearTimeout(this.lifetimeTimeout)
 		if (this.lifetime) this.lifetimeTimeout = setTimeout(() => this.clear(), this.lifetime)
 		return result
@@ -380,7 +385,7 @@ export function createPages(rows: Array<string>, maxLength: number, joinLength: 
 			currentPageLength = 0
 		}
 		currentPage.push(row)
-		currentPageLength += row.length + 1
+		currentPageLength += row.length + joinLength
 	}
 	if (currentPage.length) pages.push(currentPage)
 	return pages
@@ -665,7 +670,7 @@ export async function getUser(id: string, snow: SnowTransfer, client?: { user: A
 	if (confprovider.config.redis_enabled && !force) {
 		const cached = await redis.GET<APIUser & { amanda_expiry: string }>("user", id)
 		if (cached) {
-			const expired = new Date(cached.amanda_expiry).getTime() >= currently.getTime()
+			const expired = new Date(cached.amanda_expiry).getTime() <= Date.now()
 			if (!expired) return cached
 		}
 	}
@@ -682,7 +687,7 @@ export function updateUser(user?: APIUser): void {
 	if (user && confprovider.config.redis_enabled) {
 		const currently = new Date()
 		currently.setDate(currently.getDate() + 7)
-		redis.SET("user", user.id, { amanda_expiry: currently.toUTCString(), ...user }, "user")
+		redis.SET("user", user.id, { amanda_expiry: currently.toUTCString(), ...user }, "user").catch(() => void 0)
 	}
 }
 
@@ -775,7 +780,7 @@ export function requireDb(cmd: PartialChatInputCommand, lang: Lang, snow: SnowTr
 
 	snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
 		content: lang.GLOBAL.DATABASE_OFFLINE
-	})
+	}).catch(() => void 0)
 
 	return false
 }
@@ -820,7 +825,7 @@ export function createPagination(cmd: PartialChatInputCommand, lang: Lang, title
 					]
 				}
 			]
-		})
+		}).catch(() => void 0)
 	})
 }
 
@@ -833,13 +838,17 @@ export function createPagination(cmd: PartialChatInputCommand, lang: Lang, title
 export function paginate(pageCount: number, lang: Lang, callback: (page: number, component: InstanceType<typeof BetterComponent> | null) => unknown): void {
 	let page = 0
 	if (pageCount > 1) {
-		const options = new Array(Math.min(pageCount, 25)).fill(null).map((_, i) => ({ label: langReplace(lang.GLOBAL.PAGE_NUMBER, { "number": i + 1 }), value: String(i), default: false }))
+		// Discord caps select menus at 25 options, so show a window of pages around the current one
+		const pageOptions = (current: number) => {
+			const start = Math.max(0, Math.min(current - 12, pageCount - 25))
+			return Array.from({ length: Math.min(pageCount, 25) }, (_, i) => ({ label: langReplace(lang.GLOBAL.PAGE_NUMBER, { "number": start + i + 1 }), value: String(start + i), default: false }))
+		}
 		const component = new buttons.BetterComponent({
 			type: 3,
 			placeholder: lang.GLOBAL.SELECT_PAGE,
 			max_values: 1,
 			min_values: 1,
-			options
+			options: pageOptions(page)
 		} as import("discord-api-types/v10").APISelectMenuComponent, { cluster: confprovider.config.cluster_id })
 
 		const menuExpires = new BetterTimeout(() => component.destroy(), 60 * 1000).run()
@@ -848,6 +857,8 @@ export function paginate(pageCount: number, lang: Lang, callback: (page: number,
 			const select = interaction as import("discord-api-types/v10").APIMessageComponentSelectMenuInteraction
 			page = Number(select.data.values[0] || 0)
 			menuExpires.clear().run()
+			const menu = component.component as import("discord-api-types/v10").APIStringSelectComponent
+			menu.options = pageOptions(page)
 			callback(page, component)
 		})
 
@@ -859,7 +870,8 @@ export function paginate(pageCount: number, lang: Lang, callback: (page: number,
  * Display a Discord user's global name or username + discrim if they haven't been converted yet
  */
 export function userString(user: APIUser): string {
-	return user.global_name ?? `${user.username}#${user.discriminator}`
+	if (user.global_name) return user.global_name
+	return user.discriminator === "0" ? user.username : `${user.username}#${user.discriminator}`
 }
 
 /**
@@ -913,6 +925,30 @@ export function bToMB(number: number): string {
 	return `${((number / 1024) / 1024).toFixed(2)}MB`
 }
 
+const maxTextDisplayLength = 4000
+
+/**
+ * Sends a message to Amanda's error log channel if one is configured
+ * @param snow The SnowTransfer instance to initiate the requests
+ * @param body The message to send
+ */
+export function reportError(snow: SnowTransfer, body: RESTPostAPIChannelMessageJSONBody): Promise<void> {
+	const target = confprovider.config.error_log_channel_id
+	if (!target?.length) return Promise.resolve()
+	const clamp = (components: Array<any> | undefined) => {
+		for (const c of components ?? []) {
+			if (c.type === ComponentType.TextDisplay) {
+				if (!c.content) c.content = "undefined"
+				else if (c.content.length > maxTextDisplayLength) c.content = `${c.content.slice(0, maxTextDisplayLength - 1)}…`
+			} else clamp(c.components)
+		}
+	}
+	clamp(body.components)
+	if (body.content && body.content.length > 2000) body.content = `${body.content.slice(0, 1999)}…`
+	return snow.channel.createMessage(target, { ...body, allowed_mentions: { parse: [] } })
+		.then(() => void 0, e => console.error("Failed to report to the error log channel", e))
+}
+
 /**
  * Default handler for when commands raise an exception, logging it to stderr and sending to Amanda's error log channel
  * @param command The command interaction
@@ -939,7 +975,7 @@ export async function defaultCommandManagerErrorHandler(command: APIChatInputApp
 			`\`${row[0]}${" ​".repeat(maxLength - row?.[0].length)}\` ${row[1]}` // SC: space + zwsp, wide space
 		).join("\n")
 
-		snow.channel.createMessage(confprovider.config.error_log_channel_id, {
+		await reportError(snow, {
 			flags: MessageFlags.IsComponentsV2,
 			components: [
 				{
@@ -1001,13 +1037,18 @@ export async function sendMessageToAI(user: string, channel: string, prompt: str
 		return lang ? lang.GLOBAL.AI_OFFLINE : language.en_us.GLOBAL.AI_OFFLINE
 	}
 
+	if (!response.ok) {
+		console.error(`AI request failed with status ${response.status}`)
+		return lang ? lang.GLOBAL.AI_OFFLINE : language.en_us.GLOBAL.AI_OFFLINE
+	}
+
 	const data: { output: Array<{ type: "message", content: string } | { type: "tool_call", tool: string }>; response_id: string } | null = await response.json().catch(() => null)
 	if (data === null) return lang ? lang.GLOBAL.AI_OFFLINE : language.en_us.GLOBAL.AI_OFFLINE
 
 	if (previous?.reference) previous.reference = data.response_id
 	else {
 		rememberHistory.set(key, {
-			timer: new BetterTimeout(() => rememberHistory.delete(key), confprovider.config.ai_history_timeout),
+			timer: new BetterTimeout(() => rememberHistory.delete(key), confprovider.config.ai_history_timeout).run(),
 			reference: data.response_id
 		})
 	}

@@ -24,10 +24,17 @@ server.get("/link", async (res, req) => {
 	if (!res.continue) return
 
 	if (session && confprovider.config.db_enabled) {
-		const [template, connections] = await Promise.all([
-			fs.promises.readFile(path.join(rootFolder, confprovider.config.alternate_personality ? "templates/link-dark.html" : "./templates/link.html"), { encoding: "utf-8" }),
-			sql.orm.select("connections", { user_id: session.user_id })
-		])
+		let template: string, connections: Awaited<ReturnType<typeof sql.orm.select<"connections">>>
+		try {
+			[template, connections] = await Promise.all([
+				fs.promises.readFile(path.join(rootFolder, confprovider.config.alternate_personality ? "templates/link-dark.html" : "./templates/link.html"), { encoding: "utf-8" }),
+				sql.orm.select("connections", { user_id: session.user_id })
+			])
+		} catch (e) {
+			console.error(e)
+			if (res.continue) res.cork(() => res.writeStatus("500").endWithoutBody(0))
+			return
+		}
 
 		if (!res.continue) return
 
@@ -43,7 +50,7 @@ server.get("/link", async (res, req) => {
 			).join("<br>")
 			: "None"
 
-		const baseWebsiteCallback = `${confprovider.config.website_protocol}://${confprovider.config.website_domain}/flow?user_id=${session.user_id}`
+		const baseWebsiteCallback = `${confprovider.config.website_protocol}://${confprovider.config.website_domain}/flow?state=${utils.generateCSRF(session.token)}`
 
 		const html = template
 			.replace(lastfmKeyRegex, confprovider.config.lastfm_key)
@@ -71,14 +78,29 @@ server.post("/unlink", async (res, req) => {
 	const reqLength = req.getHeader("content-length")
 	const reqType = req.getHeader("content-type")
 	const reqOrigin = req.getHeader("origin")
-	const reqReferrer = req.getHeader("referrer")
+	const reqReferrer = req.getHeader("referer")
 	const reqHost = req.getHeader("host")
 
-	if (!reqLength || Number.isNaN(Number(reqLength))) return void res.writeStatus("411").endWithoutBody()
-	if (Number(reqLength) > 130) return void res.writeStatus("413").endWithoutBody()
-	if (reqType !== "application/x-www-form-urlencoded") return void res.writeStatus("415").endWithoutBody()
+	if (!reqLength || Number.isNaN(Number(reqLength))) return void res.writeStatus("411").endWithoutBody(0)
+	if (Number(reqLength) > 130) return void res.writeStatus("413").endWithoutBody(0)
+	if (reqType !== "application/x-www-form-urlencoded") return void res.writeStatus("415").endWithoutBody(0)
 
 	utils.attachResponseAbortListener(res)
+
+	let body: Buffer | undefined
+	try {
+		body = await utils.requestBody(res, Number(reqLength))
+	} catch {
+		if (!res.continue) return
+		let written = false
+		return void res.cork(() => {
+			if (written) return
+			written = true
+			res.writeStatus("408").endWithoutBody(0)
+		})
+	}
+
+	if (!res.continue) return
 
 	const cookies = utils.getCookies(reqCookie)
 	const session = await utils.getSession(cookies)
@@ -90,25 +112,9 @@ server.post("/unlink", async (res, req) => {
 		return void res.cork(() => {
 			if (written) return
 			written = true
-			res.writeStatus("401").endWithoutBody()
+			res.writeStatus("401").endWithoutBody(0)
 		})
 	}
-
-
-	let body: Buffer | undefined
-	try {
-		body = await utils.requestBody(res, Number(reqLength))
-	} catch {
-		if (!res.continue) return
-		let written = false
-		return void res.cork(() => {
-			if (written) return
-			written = true
-			res.writeStatus("408").endWithoutBody()
-		})
-	}
-
-	if (!res.continue) return
 
 	new utils.FormValidator()
 		.trust({ origin: reqOrigin, referrer: reqReferrer, host: reqHost, body, contentType: reqType })
@@ -128,10 +134,15 @@ server.post("/unlink", async (res, req) => {
 		.then(async (state) => {
 			if (!res.continue) return
 
-			await sql.orm.delete("connections", {
+			const deleted = await sql.orm.delete("connections", {
 				user_id: session.user_id,
 				type: state.params.get("type") as unknown as undefined
-			}).catch(console.error)
+			}).then(() => true, e => { // NOSONAR
+				console.error(e)
+				return false
+			})
+
+			if (!res.continue) return
 
 			let written = false
 
@@ -139,9 +150,9 @@ server.post("/unlink", async (res, req) => {
 				if (written) return
 				written = true
 				res
-					.writeStatus("200")
+					.writeStatus(deleted ? "200" : "500")
 					.writeHeader("Content-Type", "text/plain")
-					.end("Logged out successfully")
+					.end(deleted ? "Unlinked successfully" : "Failed to unlink")
 			})
 		})
 		.catch(error => {
@@ -167,7 +178,7 @@ server.get("/flow", async (res, req) => {
 	} catch {
 		res
 			.writeStatus("500")
-			.endWithoutBody()
+			.endWithoutBody(0)
 		return
 	}
 
@@ -178,24 +189,28 @@ server.get("/flow", async (res, req) => {
 
 	new utils.Validator()
 		.do(
-			() => searchParams!.has("user_id") && searchParams!.has("token") && searchParams!.has("type"),
+			() => searchParams!.has("state") && searchParams!.has("token") && searchParams!.has("type"),
 			true,
 			[400, "Missing params"]
 		).do(
-			() => session?.user_id === searchParams.get("user_id"),
+			() => !!session,
 			true,
-			[403, "Unauthorized to edit users other than yourself"]
+			[401, "Not logged in"]
 		).do(
-			() => sql.orm.get("connections", {
-				user_id: searchParams!.get("user_id")!,
-				type: searchParams!.get("type") as unknown as undefined
-			}).then(r => !r),
+			() => utils.checkCSRF(searchParams!.get("state")!, session!.token, true),
 			true,
-			[403, "Already connected"]
+			[403, "Invalid state. Start linking again from /link"]
 		).do(
 			() => confprovider.config.db_enabled,
 			true,
 			[500, "Database not enabled"]
+		).do(
+			() => sql.orm.get("connections", {
+				user_id: session!.user_id,
+				type: searchParams!.get("type") as unknown as undefined
+			}).then(r => !r),
+			true,
+			[403, "Already connected"]
 		).do(
 			async () => {
 				if (!res.continue) return ""
@@ -210,7 +225,7 @@ server.get("/flow", async (res, req) => {
 					})
 
 					const orderedWithSecret = `${Array.from(params.keys()).sort((a, b) => a.localeCompare(b)).map(param => `${param}${params.get(param)!}`).join("")}${confprovider.config.lastfm_sec}`
-					const signature = createHash("md5").update(orderedWithSecret).digest("hex")
+					const signature = createHash("md5").update(orderedWithSecret).digest("hex") // NOSONAR
 					const session = await fetch(`https://ws.audioscrobbler.com/2.0/?${params.toString()}&api_sig=${signature}&format=json`)
 						.then(d => d.json())
 					return session.session.key as string
@@ -222,13 +237,27 @@ server.get("/flow", async (res, req) => {
 		)
 		.go()
 		.then(async (state) => {
-			await sql.orm.insert("connections", {
-				user_id: searchParams!.get("user_id")!,
+			const inserted = await sql.orm.insert("connections", {
+				user_id: session!.user_id,
 				access: state.access,
 				type: searchParams!.get("type") as unknown as undefined
-			}).catch(console.error)
+			}).then(() => true, e => { // NOSONAR
+				console.error(e)
+				return false
+			})
 
-			if (res.continue) utils.redirect(res, "/link")
+			if (!res.continue) return
+			if (inserted) return utils.redirect(res, "/link")
+
+			let written = false
+			res.cork(() => {
+				if (written) return
+				written = true
+				res
+					.writeStatus("500")
+					.writeHeader("Content-Type", "text/plain")
+					.end("Failed to save the connection")
+			})
 		})
 		.catch(error => {
 			if (!res.continue) return

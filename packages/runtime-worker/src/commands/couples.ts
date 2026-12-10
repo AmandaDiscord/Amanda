@@ -108,7 +108,7 @@ commands.assign([
 
 			await sql.orm.insert("pending_relations", { user1: cmd.author.id, user2: user.id })
 
-			client.snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
+			return client.snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
 				content: langReplace(lang.GLOBAL.PROPOSED, { user: sharedUtils.userString(user) })
 			})
 		}
@@ -270,13 +270,8 @@ commands.assign([
 					})
 				}
 
-				if (selfinfo.users.length === 2) { // now the only one left is the author. Give all to user and delete row
-					await Promise.all([
-						moneyManager.awardAmount(user.id, BigInt(selfinfo.amount), "Divorce inheritance"),
-						sql.orm.delete("bank_access", { id: selfinfo.id }),
-						sql.orm.delete("bank_accounts", { id: selfinfo.id })
-					])
-				} else await sql.orm.delete("bank_access", { id: selfinfo.id, user_id: user.id })
+				if (selfinfo.users.length === 2) await closeCoupleAccount(selfinfo.id, user.id) // now the only one left is the author. Give all to user and delete row
+				else await sql.orm.delete("bank_access", { id: selfinfo.id, user_id: user.id })
 
 				return client.snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
 					content: selfinfo.users.length === 2
@@ -285,15 +280,10 @@ commands.assign([
 				})
 			}
 
-			const otherids = selfinfo.users.filter(id => id !== cmd.author.id)
+			const otherids = selfinfo.users.filter(id => id !== cmd.author.id) // NOSONAR
 
-			if (selfinfo.users.length === 2) {
-				await Promise.all([
-					moneyManager.awardAmount(otherids[0], BigInt(selfinfo.amount), "Divorce inheritance"),
-					sql.orm.delete("bank_access", { id: selfinfo.id }),
-					sql.orm.delete("bank_accounts", { id: selfinfo.id })
-				])
-			} else await sql.orm.delete("bank_access", { id: selfinfo.id, user_id: cmd.author.id })
+			if (selfinfo.users.length === 2) await closeCoupleAccount(selfinfo.id, otherids[0])
+			else await sql.orm.delete("bank_access", { id: selfinfo.id, user_id: cmd.author.id })
 
 			return client.snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
 				content: lang.GLOBAL.DIVORCED_LEFT
@@ -340,8 +330,16 @@ commands.assign([
 				})
 			}
 
+			try {
+				await moneyManager.applyDelta(married.id, amount * BigInt(-1))
+			} catch (e) {
+				if (!(e instanceof moneyManager.InsufficientFundsError)) throw e
+				return client.snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
+					content: lang.GLOBAL.CANNOT_WITHDRAW_MORE
+				})
+			}
+
 			await Promise.all([
-				sql.orm.update("bank_accounts", { amount: (money - amount).toString() }, { id: married.id }),
 				sql.orm.insert("transactions", { user_id: cmd.author.id, amount: amount.toString(), mode: 1, description: `Withdrawl by ${cmd.author.id}`, target: married.id }),
 				moneyManager.awardAmount(cmd.author.id, amount, "Withdrawl from shared account")
 			])
@@ -382,7 +380,6 @@ commands.assign([
 				})
 			}
 
-			const money = BigInt(married.amount)
 			const selfMoney = BigInt(self.amount)
 
 			if (amount > selfMoney) {
@@ -391,10 +388,18 @@ commands.assign([
 				})
 			}
 
+			try {
+				await moneyManager.awardAmount(cmd.author.id, amount * BigInt(-1), "Deposit to shared account")
+			} catch (e) {
+				if (!(e instanceof moneyManager.InsufficientFundsError)) throw e
+				return client.snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
+					content: lang.GLOBAL.CANNOT_WITHDRAW_MORE
+				})
+			}
+
 			await Promise.all([
-				sql.orm.update("bank_accounts", { amount: (money + amount).toString() }, { id: married.id }),
-				sql.orm.insert("transactions", { user_id: cmd.author.id, amount: amount.toString(), mode: 0, description: `Deposit by ${cmd.author.id}`, target: married.id }),
-				moneyManager.awardAmount(cmd.author.id, amount * BigInt(-1), "Deposit to shared account")
+				moneyManager.applyDelta(married.id, amount),
+				sql.orm.insert("transactions", { user_id: cmd.author.id, amount: amount.toString(), mode: 0, description: `Deposit by ${cmd.author.id}`, target: married.id })
 			])
 
 			return client.snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
@@ -484,3 +489,10 @@ commands.assign([
 		}
 	}
 ])
+
+// only one concurrent divorce gets the RETURNING row, so the inheritance is paid once
+async function closeCoupleAccount(accountID: string, heirID: string): Promise<void> {
+	await sql.orm.delete("bank_access", { id: accountID })
+	const deleted = await sql.get<{ amount: string }>("DELETE FROM bank_accounts WHERE id = $1 RETURNING amount", [accountID])
+	if (deleted) await moneyManager.awardAmount(heirID, BigInt(deleted.amount), "Divorce inheritance")
+}

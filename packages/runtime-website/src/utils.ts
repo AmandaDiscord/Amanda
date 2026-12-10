@@ -42,17 +42,17 @@ export function onAbortedOrFinishedResponseStream(res: HttpResponse, readStream:
 }
 
 export function streamResponse(res: HttpResponse, readStream: Readable, totalSize: number): Promise<void> {
-	let resolveOuter: (value: void) => void
+	let rejectOuter: (reason?: unknown) => void
 	let cancel = false
 	const onAbort = () => {
 		onAbortedOrFinishedResponseStream(res, readStream)
-		if (resolveOuter) resolveOuter()
+		if (rejectOuter) rejectOuter()
 		else cancel = true
 	}
 	attachResponseAbortListener(res, onAbort)
 	return new Promise((resolve, reject) => {
 		if (cancel) return resolve()
-		resolveOuter = reject
+		rejectOuter = reject
 		readStream.on("data", chunk => {
 			const ab = toArrayBuffer(chunk)
 			const lastOffset = res.getWriteOffset()
@@ -90,16 +90,18 @@ export function streamResponse(res: HttpResponse, readStream: Readable, totalSiz
 export function attachResponseAbortListener(res: HttpResponse, callback?: () => unknown): void {
 	if (res.alreadyAborted) return void callback?.()
 
-	if (res.abortListeners) res.abortListeners.push(callback)
-	else {
+	if (res.abortListeners) {
+		if (callback) res.abortListeners.push(callback)
+	} else {
 		res.continue = true
-		res.abortListeners = []
+		res.abortListeners = callback ? [callback] : []
 		res.onAborted(() => {
 			res.continue = false
-			for (const cb of res.abortListeners) {
+			res.alreadyAborted = true
+			const listeners = res.abortListeners
+			res.abortListeners = undefined
+			for (const cb of listeners) {
 				cb()
-				res.abortListeners = undefined
-				res.alreadyAborted = true
 			}
 		})
 	}
@@ -122,7 +124,7 @@ export async function streamFile(path: string, res: HttpResponse, acceptHead?: s
 			return void res.cork(() => {
 				if (written) return
 				written = true
-				res.writeStatus("404").endWithoutBody()
+				res.writeStatus("404").endWithoutBody(0)
 			})
 		} else return streamFile("404.html", res, acceptHead, ifModifiedSinceHeader, headersOnly, 404, true)
 	}
@@ -133,7 +135,7 @@ export async function streamFile(path: string, res: HttpResponse, acceptHead?: s
 			return void res.cork(() => {
 				if (written) return
 				written = true
-				res.writeStatus("404").endWithoutBody()
+				res.writeStatus("404").endWithoutBody(0)
 			})
 		} else return streamFile("404.html", res, acceptHead, ifModifiedSinceHeader, headersOnly, 404, true)
 	}
@@ -143,13 +145,13 @@ export async function streamFile(path: string, res: HttpResponse, acceptHead?: s
 		return void res.cork(() => {
 			if (written) return
 			written = true
-			res.writeStatus("204").endWithoutBody()
+			res.writeStatus("204").endWithoutBody(0)
 		})
 	}
 
 	const type = mime.lookup(path) || "application/octet-stream"
 
-	const acceptable = acceptHead ?? "*/*"
+	const acceptable = acceptHead || "*/*" // uWS returns "" (not undefined) for an absent header; an absent Accept means accept anything
 	const splitAccept = acceptable.split(commaRegex)
 	const canAccept = splitAccept.some(i => {
 		const [reqNamespace, reqType] = i.split(slashSingleRegex)
@@ -166,7 +168,7 @@ export async function streamFile(path: string, res: HttpResponse, acceptHead?: s
 		return void res.cork(() => {
 			if (written) return
 			written = true
-			res.writeStatus("406").endWithoutBody()
+			res.writeStatus("406").endWithoutBody(0)
 		})
 	}
 	if (!cameFrom404 && ifModifiedSinceHeader) { // check modified header(s)
@@ -188,19 +190,20 @@ export async function streamFile(path: string, res: HttpResponse, acceptHead?: s
 		res.writeHeader("Cache-Control", "no-cache")
 	})
 
-	if (headersOnly) return void res.cork(() => res.endWithoutBody())
+	if (headersOnly) return void res.cork(() => res.endWithoutBody(0))
 	const stream = fs.createReadStream(joined)
 	await streamResponse(res, stream, stats.size)
 }
 
-export function redirect(res: HttpResponse, location: string) {
+export function redirect(res: HttpResponse, location: string, setCookie?: string) {
 	const bod = `Redirecting to <a href="${location}">${location}</a>...`
 	let written = false
 	res.cork(() => {
 		if (written) return
 		written = true
+		res.writeStatus("303")
+		if (setCookie) res.writeHeader("Set-Cookie", setCookie)
 		res
-			.writeStatus("303")
 			.writeHeader("Location", location)
 			.writeHeader("Content-Type", "text/html")
 			.end(bod)
@@ -326,8 +329,9 @@ export class FormValidator<S extends State, P> extends Validator<S, P> {
 		this.do(
 			() => origin ?? referrer ?? "",
 			(v: string) => {
-				if (v.startsWith(`${confprovider.config.website_protocol}://${confprovider.config.website_domain}`)) return true
-				if (confprovider.config.website_domain.startsWith("localhost") && host && v.startsWith(`http://${host}`)) return true
+				const origin = URL.parse(v)?.origin
+				if (origin === `${confprovider.config.website_protocol}://${confprovider.config.website_domain}`) return true
+				if (confprovider.config.website_domain.startsWith("localhost") && host && origin === `http://${host}`) return true
 				return false
 			},
 			[400, "Origin or referer must start with the current domain"]
@@ -396,12 +400,12 @@ export function onGatewayMessage(
 
 	case "VOICE_STATE_UPDATE":
 		if (!parsed.d.guild_id) return
-		lavalink.voiceStateUpdate(parsed.d)
-		queues.get(parsed.d.guild_id)?.voiceStateUpdate(parsed.d)
+		lavalink.voiceStateUpdate(parsed.d).catch(console.error)
+		queues.get(parsed.d.guild_id)?.voiceStateUpdate(parsed.d).catch(console.error)
 		break
 
 	case "VOICE_SERVER_UPDATE":
-		lavalink.voiceServerUpdate(parsed.d)
+		lavalink.voiceServerUpdate(parsed.d).catch(console.error)
 		break
 
 	case "INTERACTION_CREATE": {

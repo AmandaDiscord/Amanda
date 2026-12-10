@@ -180,11 +180,7 @@ commands.assign([
 			}
 		],
 		async process(cmd, lang) {
-			if (!common.queues.doChecks(cmd, lang, true)) {
-				return snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
-					content: lang.GLOBAL.MUSIC_DISABLED
-				})
-			}
+			if (!common.queues.doChecks(cmd, lang, true)) return
 
 			const optionLists = cmd.data.options.get("lists") ?? null
 			const optionAdd = cmd.data.options.get("add") ?? null
@@ -265,7 +261,7 @@ commands.assign([
 
 						if (p.author === cmd.author.id) addRanking(1, p)
 						else addRanking(0, p)
-						if (p.count === 0) addRanking(0, p)
+						if (Number(p.count) === 0) addRanking(0, p)
 						else addRanking(1, p)
 						addRanking(p.play_count.toString().padStart(8, "0"), p)
 
@@ -348,7 +344,7 @@ commands.assign([
 						))
 
 						for (const track of trackss) {
-							queue.queue.addTrack(track)
+							queue.queue.addTrack(track).catch(console.error)
 						}
 					})
 
@@ -516,8 +512,9 @@ commands.assign([
 					})
 				}
 
+				const toUse = result.uri ?? result.id
 				const orderedTracks = await getPlaylistTracks(playlistRow, cmd, lang, false)
-				if (orderedTracks.some(row => row.video_id === result!.id)) {
+				if (orderedTracks.some(row => row.video_id === toUse)) {
 					return snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
 						content: lang.GLOBAL.PLAYLIST_DUPLICATE_SONG
 					})
@@ -528,8 +525,6 @@ commands.assign([
 						content: lang.GLOBAL.CANNOT_ADD_HTTP
 					})
 				}
-
-				const toUse = result.uri ?? result.id
 
 				if (toUse.length > 50) {
 					return snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
@@ -685,6 +680,12 @@ commands.assign([
 					.filter(s => s.toLowerCase().includes(optionQuery.toLowerCase()))
 					.join("\n")
 
+				if (!body.length) {
+					return snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
+						content: lang.GLOBAL.NO_RESULTS
+					})
+				}
+
 				if (body.length > 2000) body = `${body.slice(0, 1998).split("\n").slice(0, -1).join("\n")}\n…`
 
 				return snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
@@ -738,12 +739,12 @@ commands.assign([
 					))
 
 				for (const track of trackss) {
-					queue.queue.addTrack(track)
+					queue.queue.addTrack(track).catch(console.error)
 				}
 
 				queue.queue.interaction = cmd
 
-				sql.orm.update("playlists", { play_count: playlistRow.play_count + 1 }, { playlist_id: playlistRow.playlist_id })
+				sql.orm.update("playlists", { play_count: playlistRow.play_count + 1 }, { playlist_id: playlistRow.playlist_id }).catch(console.error)
 			}
 		}
 	}
@@ -753,7 +754,7 @@ function checkPlaylistName(playlistName: string, cmd: ChatInputCommand, lang: La
 	let value = true
 	if (playlistName.includes("http") || playlistName.includes("www.") || plRegex.exec(playlistName)) value = false
 	if (playlistName.length > 24) value = false
-	if (!value) snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, { content: lang.GLOBAL.INVALID_PLAYLIST_NAME })
+	if (!value) snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, { content: lang.GLOBAL.INVALID_PLAYLIST_NAME }).catch(() => void 0)
 	return value
 }
 
@@ -777,7 +778,7 @@ async function getPlaylistTracks(playlistRow: { playlist_id: number }, cmd: Chat
 	if (tracks.length === 0 && notifyNone) {
 		snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
 			content: lang.GLOBAL.PLAYLIST_EMPTY
-		})
+		}).catch(() => void 0)
 
 		return []
 	}

@@ -46,6 +46,7 @@ const pathToOldQueuesAndNodes = path.join(__dirname, "../queue-restore.json")
 ;(async () => {
 	await sql.connect()
 	await redis.connect()
+	setInterval(() => sql.raw("DELETE FROM csrf_tokens WHERE expires < $1", [Date.now()]).catch(console.error), 60 * 60 * 1000)
 	const oldQueuesAndNodes: StoredQueuesAndNodes = JSON.parse(await fs.promises.readFile(pathToOldQueuesAndNodes, { encoding: "utf-8" }).catch(() => "{\"queues\":{},\"nodes\":{}}"))
 	const lavalinkNodeData = await sql.orm.select("lavalink_nodes")
 	const lavalinkNodes = lavalinkNodeData.map(node => {
@@ -95,16 +96,16 @@ const pathToOldQueuesAndNodes = path.join(__dirname, "../queue-restore.json")
 
 	await passthrough.lavalink.connect().catch(console.error)
 
-	import("./paths/accounts.js")
-	import("./paths/blogs.js")
-	import("./paths/dash.js")
-	import("./paths/discord.js")
-	import("./paths/redirects.js")
-	import("./paths/static.js")
+	import("./paths/accounts.js").catch(console.error)
+	import("./paths/blogs.js").catch(console.error)
+	import("./paths/dash.js").catch(console.error)
+	import("./paths/discord.js").catch(console.error)
+	import("./paths/redirects.js").catch(console.error)
+	import("./paths/static.js").catch(console.error)
 
-	import("./ws/gateway.js")
-	import("./ws/internal.js")
-	import("./ws/public.js")
+	import("./ws/gateway.js").catch(console.error)
+	import("./ws/internal.js").catch(console.error)
+	import("./ws/public.js").catch(console.error)
 
 	passthrough.sync.require([
 		"./lover",
@@ -115,18 +116,18 @@ const pathToOldQueuesAndNodes = path.join(__dirname, "../queue-restore.json")
 	const musicUtils = passthrough.sync.require("./music/utils") as typeof import("./music/utils")
 	Promise.all(
 		Object.entries(oldQueuesAndNodes.queues).map(async entry => {
-			const stillInVC = await redis.GET<APIVoiceState>("voice", passthrough.confprovider.config.client_id)
+			const stillInVC = await redis.GET<APIVoiceState>("voice", `${passthrough.confprovider.config.client_id}.${entry[0]}`)
 			if (stillInVC?.channel_id !== entry[1].voiceChannel.id) return
-			musicUtils.queues.createQueueFromRestore(entry[0], entry[1])
+			return musicUtils.queues.createQueueFromRestore(entry[0], entry[1])
 		})
-	)
+	).catch(console.error)
 
 	const port = passthrough.confprovider.config.website_port
 	passthrough.server.listen(port, sock => {
 		if (sock) console.log(`Listening to port ${port}`)
 		else console.log(`Failed to listen to port ${port}`)
 	})
-})()
+})().catch(console.error)
 
 process.stdin.resume()
 
@@ -146,7 +147,7 @@ function exitHandler(...params: Array<unknown>) {
 		for (const [id, queue] of passthrough.queues.entries()) {
 			// <= 1 means Amanda will leave eventually so dont add. The users all left during an update which sucks, but we cannot hold refs
 			if (queue.listeners.size > 1) obj.queues[id] = queue.toJSON()
-			else queue.destroy()
+			else queue.destroy().catch(console.error)
 		}
 
 		fs.writeFileSync(pathToOldQueuesAndNodes, JSON.stringify(obj))

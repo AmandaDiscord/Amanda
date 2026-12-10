@@ -7,13 +7,10 @@
  * @returns {string}
  */
 function replace(string, properties = {}) {
-	let value = string.slice(0, string.length)
-	Object.keys(properties).forEach(item => {
-		let index
-		while ((index = value.indexOf(`%${item}`)) !== -1) {
-			value = value.slice(0, index) + properties[item] + value.slice(index + item.length + 1)
-		}
-	})
+	let value = string
+	for (const item of Object.keys(properties)) {
+		value = value.split(`%${item}`).join(String(properties[item]))
+	}
 	return value
 }
 

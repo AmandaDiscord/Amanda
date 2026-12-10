@@ -3,7 +3,7 @@ import type { Wrapper } from "./interface"
 import { SoundCloudWrapper } from "./SoundCloudWrapper.js"
 
 // import type { Track as WebTrack } from "../../../runtime-website/src/music/tracktypes"
-type WebTrack = any
+type WebTrack = any // NOSONAR
 
 type WebTrackJSON = ReturnType<WebTrack["toObject"]>
 

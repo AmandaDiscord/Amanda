@@ -28,21 +28,21 @@ const radioStations = new Map<string, {
 		"original": {
 			title: "Frisky Radio: Original",
 			author: feelingFrisky,
-			url: "http://stream.friskyradio.com/frisky_mp3_hi",
+			url: "https://stream.friskyradio.com/frisky_mp3_hi",
 			viewURL: "https://frisky.fm",
 			lyrics: friskyLyrics
 		},
 		"deep": {
 			title: "Frisky Radio: Deep",
 			author: feelingFrisky,
-			url: "http://deep.friskyradio.com/friskydeep_aachi",
+			url: "https://deep.friskyradio.com/friskydeep_aachi",
 			viewURL: "https://frisky.fm",
 			lyrics: friskyLyrics
 		},
 		"chill": {
 			title: "Frisky Radio: Chill",
 			author: feelingFrisky,
-			url: "http://chill.friskyradio.com/friskychill_mp3_high",
+			url: "https://chill.friskyradio.com/friskychill_mp3_high",
 			viewURL: "https://frisky.fm",
 			lyrics: friskyLyrics
 		},
@@ -309,7 +309,7 @@ export class RequiresSearchTrack extends Track {
 	}
 }
 
-const pathnamereg = /\/?(\w+)\.\w+$/
+const pathnamereg = /\/([^/]+)\.\w+$/
 const underscoreRegex = /_/g
 
 export class ExternalTrack extends Track {
@@ -326,9 +326,13 @@ export class ExternalTrack extends Track {
 		super(track, info, input, requester, lang)
 
 		if (!info.title || info.title === "Unknown title") {
-			const to = new URL(info.uri!)
-			const match = pathnamereg.exec(to.pathname)
-			this.title = decodeEntities((match?.[1]?.replaceAll(underscoreRegex, " ") ?? lang.GLOBAL.UNKNOWN_TRACK).replaceAll(underscoreRegex, " "))
+			let path = ""
+			try {
+				path = new URL(info.uri!).pathname
+				path = decodeURIComponent(path)
+			} catch { void 0 }
+			const match = pathnamereg.exec(path)
+			this.title = match?.[1]?.replaceAll(underscoreRegex, " ") ?? lang.GLOBAL.UNKNOWN_TRACK
 		}
 
 		this.live = info.isStream ?? true
@@ -452,6 +456,11 @@ export class SecondTrack extends RequiresSearchTrack {
 			?? audioOnly.find(f => f.qualityLabel === "low" || f.qualityLabel === "low, DRC")
 			?? data.adaptiveFormats[0]
 
+		if (!selected) {
+			this.error = "No playable formats were returned"
+			return
+		}
+
 		this.searchString = selected.url
 		this.completeData = data
 	}
@@ -484,25 +493,6 @@ export class SecondTrack extends RequiresSearchTrack {
 			return this.assignLyrics(result)
 		} else return super.getLyrics()
 	}
-}
-
-// https://stackoverflow.com/questions/44195322/a-plain-javascript-way-to-decode-html-entities-works-on-both-browsers-and-node
-const translateRegex = /&(nbsp|amp|quot|lt|gt);/g
-const entityCodeRegex = /&#(\d+);/gi
-function decodeEntities(encodedString: string) {
-	const translate = {
-		"nbsp": " ",
-		"amp" : "&",
-		"quot": "\"",
-		"lt" : "<",
-		"gt" : ">"
-	}
-	return encodedString.replace(translateRegex, function(_, entity) {
-		return translate[entity as keyof typeof translate]
-	}).replace(entityCodeRegex, function(_, numStr) {
-		const num = Number.parseInt(numStr, 10)
-		return String.fromCodePoint(num)
-	})
 }
 
 export type SecondVideo = {

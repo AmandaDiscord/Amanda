@@ -80,7 +80,7 @@ commands.assign([
 
 			const slots: Array<UnpackArray<typeof fruits> | "heart"> = []
 			for (let i = 0; i < 3; i++) {
-				if (Math.random() < winChance / 1000) slots[i] = "heart"
+				if (Math.random() < winChance / 1000) slots[i] = "heart" // NOSONAR
 				else slots[i] = sharedUtils.arrayRandom(fruits)
 			}
 
@@ -199,7 +199,7 @@ commands.assign([
 
 			let selfChosenSide = false
 			if (!side) {
-				side = Math.random() < 0.5 ? "h" : "t"
+				side = Math.random() < 0.5 ? "h" : "t" // NOSONAR
 				selfChosenSide = true
 			}
 
@@ -217,11 +217,11 @@ commands.assign([
 			}
 
 			const winChance = await moneyManager.updateCooldown(cmd.author.id, "bf", cooldownInfo)
-			if (Math.random() < winChance / 100) {
+			if (Math.random() < winChance / 100) { // NOSONAR
 				const winnings = bet + (bet / BigInt(3))
 				await moneyManager.awardAmount(cmd.author.id, winnings, "NEKO Casino coin flip")
 
-				client.snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
+				return client.snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
 					content: langReplace((selfChosenSide
 						? side === "h"
 							? lang.GLOBAL.FLIP_AMANDA_CHOSE_HEADS_WON
@@ -237,7 +237,7 @@ commands.assign([
 			} else {
 				await moneyManager.awardAmount(cmd.author.id, -bet, "NEKO Casino coin flip")
 
-				client.snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
+				return client.snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
 					content: langReplace((selfChosenSide
 						? side === "h"
 							? lang.GLOBAL.FLIP_AMANDA_CHOSE_HEADS_LOST
@@ -512,7 +512,7 @@ commands.assign([
 			])
 
 			const ranges: [number, number] = isPremium?.state ? [1000, 5000] : [100, 2000]
-			const winnings = BigInt(Math.floor(Math.random() * (ranges[1] - ranges[0]) + ranges[0]))
+			const winnings = BigInt(Math.floor(Math.random() * (ranges[1] - ranges[0]) + ranges[0])) // NOSONAR
 			const winningsStr = sharedUtils.numberComma(winnings)
 
 			const canvas = Canvas.createCanvas(837, 1024).getContext("2d")
@@ -534,8 +534,19 @@ commands.assign([
 			const hands = images.get("fortune-hands")!
 			canvas.drawImage(hands, 0, 0)
 
+			// claim the cooldown atomically so two concurrent /fortune calls can't both pay out
+			const now = Date.now()
+			const claimed = await sql.get<{ user_id: string }>(
+				"INSERT INTO daily_cooldown (user_id, last_claim) VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET last_claim = excluded.last_claim WHERE daily_cooldown.last_claim::bigint + 86400000 <= $2::bigint RETURNING user_id",
+				[cmd.author.id, String(now)]
+			)
+			if (!claimed) {
+				return client.snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, {
+					content: langReplace(lang.GLOBAL.ALREADY_CLAIMED_DAILY, { "time": sharedUtils.shortTime(1000 * 60 * 60 * 24) })
+				})
+			}
+
 			await moneyManager.awardAmount(cmd.author.id, winnings, "Amanda fortune")
-			await sql.orm.upsert("daily_cooldown", { user_id: cmd.author.id, last_claim: String(Date.now()) })
 
 			return client.snow.interaction.editOriginalInteractionResponse(cmd.application_id, cmd.token, { files: [{ name: "fortune.png", file: canvas.canvas.toBuffer("image/png") }] })
 		}
@@ -644,7 +655,7 @@ commands.assign([
 			const ctx = c.getContext("2d")
 
 			let bgimg: Canvas.Image | undefined
-			if (user.id === "320067006521147393" || isPremium) {
+			if (user.id === "320067006521147393" || isPremium?.state) {
 				try {
 					bgimg = await Canvas.loadImage(path.join(imageCacheDirectory, `${user.id}.png`))
 					if (!bgimg) throw new Error("NOTHING")
@@ -734,7 +745,7 @@ async function getDefaultProfileBG(user: APIUser, images: Map<string, Canvas.Ima
 		key: "profilebackground"
 	})
 
-	if (attempt && attempt.value !== "default") return images.get(attempt.value)!
+	if (attempt && attempt.value !== "default") return images.get(attempt.value) ?? images.get("defaultbg")!
 	else return images.get("defaultbg")!
 }
 

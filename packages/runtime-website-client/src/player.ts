@@ -13,8 +13,8 @@ import { ListenManager } from "./wrappers/ListenManager.js"
 // import type { Queue as WebQueue } from "../../runtime-website/src/music/queue.js"
 // import type { Track as WebTrack } from "../../runtime-website/src/music/tracktypes.js"
 
-type WebQueue = any
-type WebTrack = any
+type WebQueue = any // NOSONAR
+type WebTrack = any // NOSONAR
 
 type WebQueueJSON = ReturnType<WebQueue["toJSON"]>
 type WebTrackJSON = ReturnType<WebTrack["toObject"]>
@@ -291,7 +291,7 @@ export class Session {
 			trackStartTime: this.state.trackStartTime,
 			pausedAt: this.state.pausedAt ?? 0,
 			maxTime: this.state.tracks?.[0] ? this.state.tracks[0].length : 0,
-			live: this.state.tracks?.[0].live ?? false
+			live: this.state.tracks?.[0]?.live ?? false
 		})
 	}
 
